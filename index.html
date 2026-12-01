@@ -12734,6 +12734,56 @@ function sortearCruces(equipos, exentos) {
   for (let k = 0, p = 0, e = 0; k < total; k++) res.push(huecos.has(k) ? { local: exB[e++], visitante: null, exento: true } : pares[p++]);
   return res;
 }
+// Sorteo con condiciones, para clasificados de una fase de grupos.
+// `info` = { pid: { grupo, puesto } } (los equipos sin info no tienen
+// restricciones). cond.puestos: solo contra un equipo de otro puesto (con 2
+// por grupo, los primeros contra los segundos; el mejor clasificado juega en
+// casa). cond.mismoGrupo: nunca contra uno de su mismo grupo. Se sortea como
+// un sorteo de verdad (sale un equipo y luego su rival entre los posibles),
+// pero solo se admite un rival si con los que quedan aún se pueden formar
+// todas las parejas (así nunca se queda atascado al final).
+// Devuelve [{ local, visitante, exento, desc }] o null si no hay forma.
+function sortearCrucesCondicionado(equipos, exentos, info, cond) {
+  const vale = (a, b) => {
+    const A = info[a], B = info[b];
+    if (!A || !B) return true;
+    if (cond.mismoGrupo && A.grupo === B.grupo) return false;
+    if (cond.puestos && A.puesto === B.puesto) return false;
+    return true;
+  };
+  const memo = new Map();
+  const completable = lista => {
+    if (!lista.length) return true;
+    const k = [...lista].sort().join('|');
+    if (memo.has(k)) return memo.get(k);
+    const [a, ...resto] = lista;
+    const ok = resto.some((b, i) => vale(a, b) && completable(resto.filter((_, j) => j !== i)));
+    memo.set(k, ok);
+    return ok;
+  };
+  if (equipos.length % 2 || !completable(equipos)) return null;
+  let quedan = barajar(equipos);
+  const pares = [];
+  while (quedan.length) {
+    const a = quedan[0];
+    const resto = quedan.slice(1);
+    const b = barajar(resto).find(x => vale(a, x) && completable(resto.filter(y => y !== x)));
+    if (!b) return null;   // no debería pasar (se comprobó antes)
+    quedan = resto.filter(y => y !== b);
+    let [l, v] = [a, b];
+    if (cond.puestos && info[a] && info[b] && info[b].puesto < info[a].puesto) [l, v] = [b, a];
+    const etq = id => info[id] ? `${info[id].puesto}.º ${info[id].grupo}` : null;
+    pares.push({ local: l, visitante: v, exento: false, desc: etq(l) && etq(v) ? `${etq(l)} – ${etq(v)}` : (etq(l) || etq(v) || undefined) });
+  }
+  if (!exentos.length) return pares;
+  const total = pares.length + exentos.length;
+  const huecos = new Set(barajar([...Array(total).keys()]).slice(0, exentos.length));
+  const exB = barajar(exentos);
+  const res = [];
+  for (let k = 0, p = 0, e = 0; k < total; k++) res.push(huecos.has(k) ? { local: exB[e++], visitante: null, exento: true } : pares[p++]);
+  return res;
+}
+
 // Cruces desde una fase de grupos, con patrón: `grupos` = [{ nombre, ids }]
 // (ids = clasificación del grupo). n = 1: 1.º A – 1.º B, 1.º C – 1.º D…
 // n = 2: 1.º A – 2.º B y 1.º B – 2.º A en mitades distintas del cuadro, así
@@ -14302,7 +14352,8 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   const ganadoresDe = r => cruces.filter(c => c.ronda === r).sort((a, b) => a.posicion - b.posicion)
     .map(c => resultadoCruce(c, partidos, fase).ganador).filter(Boolean);
   const abrirSorteo = r => setSorteo({ r, sel: r > 1 ? ganadoresDe(r - 1) : [], exentos: [], preview: null, patron: false,
-                                       faseG: fasesGrupos[fasesGrupos.length - 1]?.id ?? '', n: 2, grupos: null, aviso: '' });
+                                       faseG: fasesGrupos[fasesGrupos.length - 1]?.id ?? '', n: 2, grupos: null, aviso: '',
+                                       cond: { puestos: false, mismoGrupo: false } });
   const togSel = id => setSorteo(s => s.sel.includes(id)
     ? { ...s, sel: s.sel.filter(x => x !== id), exentos: s.exentos.filter(x => x !== id), preview: null }
     : { ...s, sel: [...s.sel, id], preview: null });
@@ -14341,14 +14392,30 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
               patron ? `Cruces según la clasificación (patrón ${n === 1 ? '1.º A – 1.º B' : '1.º A – 2.º B, en mitades distintas del cuadro'}). También puedes sortearlos al azar.`
                      : `Sin patrón para ${grupos.length} grupos y ${n} clasificados por grupo: sortéalos al azar o edita los cruces después.`].filter(Boolean).join(' ') }));
   };
+  // Grupo y puesto de cada clasificado cargado (para las condiciones del sorteo).
+  const infoClasificados = s => {
+    const info = {};
+    (s.grupos || []).forEach(g => g.ids.forEach((id, k) => { info[id] = { grupo: g.nombre, puesto: k + 1 }; }));
+    return info;
+  };
+  const condActivas = s => !!s.grupos && (s.cond?.puestos || s.cond?.mismoGrupo);
   const sortear = () => {
     const equipos = sorteo.sel.filter(id => !sorteo.exentos.includes(id));
     if (equipos.length < 2) { flash('Error: elige al menos dos equipos que jueguen'); return; }
     if (equipos.length % 2) { flash('Error: número impar de equipos: marca un exento más o quita un equipo'); return; }
+    if (condActivas(sorteo)) {
+      const res = sortearCrucesCondicionado(equipos, sorteo.exentos, infoClasificados(sorteo), sorteo.cond);
+      if (!res) { flash('Error: con estas condiciones no hay ningún emparejamiento posible (revisa los equipos, los exentos o las condiciones)'); return; }
+      setSorteo(s => ({ ...s, preview: res, patron: false }));
+      return;
+    }
     setSorteo(s => ({ ...s, preview: sortearCruces(equipos, s.exentos), patron: false }));
   };
   const confirmarSorteo = async () => {
     const { r, preview, patron } = sorteo;
+    const txtCond = !patron && condActivas(sorteo)
+      ? [sorteo.cond.puestos && (parseInt(sorteo.n) === 2 ? 'los primeros contra los segundos' : 'cada equipo contra uno de otro puesto'),
+         sorteo.cond.mismoGrupo && 'sin rivales del mismo grupo'].filter(Boolean).join(' y ') : '';
     const ronda = rondaElim(fase, r);
     setBusy(true);
     // Los cruces vacíos que hubiera en la ronda se sustituyen.
@@ -14378,9 +14445,9 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       if (x.exento) return `Cruce ${i + 1}: ${nom(x.local)}, exento.`;
       if (patron) return `Cruce ${i + 1}: ${nom(x.local)} – ${nom(x.visitante)} (${x.desc}).`;
       const b1 = ++bola, b2 = ++bola;
-      return `Cruce ${i + 1}: ${b1}.ª bola, ${nom(x.local)}; ${b2}.ª bola, ${nom(x.visitante)} → ${nom(x.local)} – ${nom(x.visitante)}.`;
+      return `Cruce ${i + 1}: ${b1}.ª bola, ${nom(x.local)}; ${b2}.ª bola, ${nom(x.visitante)} → ${nom(x.local)} – ${nom(x.visitante)}${x.desc ? ` (${x.desc})` : ''}.`;
     });
-    publicar(fedId, 'admin', `${patron ? '📋 Cruces' : '🎲 Sorteo'} — ${compNombre} · ${ronda?.nombre || `Ronda ${r}`}${patron ? ' según la clasificación' : ''}\n${lineas.join('\n')}`, actorNombre);
+    publicar(fedId, 'admin', `${patron ? '📋 Cruces' : '🎲 Sorteo'} — ${compNombre} · ${ronda?.nombre || `Ronda ${r}`}${patron ? ' según la clasificación' : ''}${txtCond ? ` (condiciones: ${txtCond})` : ''}\n${lineas.join('\n')}`, actorNombre);
     setSorteo(null);
     setBusy(false);
     flash(`${ronda?.nombre || 'Ronda'}: ${preview.length} cruces creados`);
@@ -14427,6 +14494,22 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
           })}
         </div>
         {s.aviso && <div style={{color:'var(--texto2)', marginBottom:'.4rem'}}>{s.aviso}</div>}
+        {s.grupos && (
+          <div style={{display:'flex', flexDirection:'column', gap:'.25rem', marginBottom:'.45rem', padding:'.4rem .5rem', borderRadius:7, background:'var(--fondo-sub)'}}>
+            <strong style={{fontSize:'.78rem'}}>Condiciones del sorteo 🎲</strong>
+            {[['puestos', parseInt(s.n) === 2 ? 'Los primeros solo se cruzan con los segundos (el primero juega en casa)' : 'Cada equipo solo se cruza con uno de otro puesto (el mejor clasificado juega en casa)'],
+              ['mismoGrupo', 'Sin rivales del mismo grupo']].map(([k, t]) => (
+              <label key={k} style={{display:'flex', alignItems:'center', gap:'.35rem', cursor:'pointer'}}>
+                <input type="checkbox" checked={!!s.cond?.[k]}
+                       onChange={() => setSorteo(x => ({ ...x, cond: { ...x.cond, [k]: !x.cond?.[k] }, preview: x.patron ? x.preview : null }))} />
+                {t}
+              </label>
+            ))}
+            <span style={{fontSize:'.72rem', color:'var(--texto2)'}}>
+              Solo afectan a los clasificados cargados (los equipos añadidos a mano no tienen restricciones). El sorteo nunca se queda atascado: solo admite un rival si los demás aún pueden emparejarse.
+            </span>
+          </div>
+        )}
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center'}}>
           <button disabled={busy} style={{...sBtn, fontWeight:700}} onClick={sortear}>🎲 {s.preview && !s.patron ? 'Repetir sorteo' : 'Sortear'}</button>
           {hayPatron && !s.patron && (
@@ -23025,7 +23108,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Predicción del torneo', 'En cada torneo, la pestaña 🔮 Predicción muestra la probabilidad de cada equipo de ganar el torneo, de pasar cada cruce pendiente y de superar cada ronda de las eliminatorias. Se simulan miles de veces los partidos que faltan con el nivel de cada equipo en la Liga Fantástica (los ya jugados se respetan); los empates que se deciden en los penaltis o por el admin cuentan como 50/50. Cada fase se simula por separado (no se predice quién saldrá de la fase anterior). La calcula el admin con el botón ↻ Recalcular.'],
         ['Estadísticas del torneo', 'En cada torneo, la pestaña 📊 Estadísticas reúne todas sus fases: partidos y goles, récords (mayor goleada, más goles en un partido, mejor y peor puntuación, rachas de victorias y sin perder, tandas ganadas), el balance de cada equipo (con su media de puntos fantasy por partido, sin la ventaja local) y el cara a cara entre dos equipos. Un empate decidido por penaltis cuenta como empate. En las fases "Liga Fantástica" no se cuentan goles, solo puntos.'],
         ['Formato suizo','Una clasificación única en la que cada equipo juega unas pocas rondas (3 por defecto) sin repetir rival. Según el torneo, todas las rondas se sortean al principio o cada ronda empareja a equipos con puntuación parecida según la clasificación del momento. Victoria 3 puntos, empate 1. Desempate: goles a favor, Buchholz (suma de los puntos de los rivales a los que te enfrentaste) y diferencia de goles. Con nº impar de equipos, en cada ronda descansa uno: no suma puntos y nadie descansa dos veces.'],
-        ['Eliminatorias', 'Una fase eliminatoria se muestra como un cuadro, con una columna por ronda. Cada ronda puede ser a partido único o a ida y vuelta (se suman los dos partidos; si la liga lo activa, después cuentan los goles fuera). Si sigue el empate y la ronda tiene penaltis, se decide en una tanda tras el partido (en ida y vuelta, tras la vuelta). Si no, el admin decide quién pasa. Los equipos exentos pasan de ronda sin jugar. En cuadro fijo, los cruces de las rondas siguientes se ven desde el principio ("Ganador C1") y se rellenan solos.'],
+        ['Eliminatorias', 'Una fase eliminatoria se muestra como un cuadro, con una columna por ronda. Cada ronda puede ser a partido único o a ida y vuelta (se suman los dos partidos; si la liga lo activa, después cuentan los goles fuera). Si sigue el empate y la ronda tiene penaltis, se decide en una tanda tras el partido (en ida y vuelta, tras la vuelta). Si no, el admin decide quién pasa. Los equipos exentos pasan de ronda sin jugar. En cuadro fijo, los cruces de las rondas siguientes se ven desde el principio ("Ganador C1") y se rellenan solos. Si los cruces salen de una fase de grupos, el sorteo puede llevar condiciones (que los primeros solo se crucen con los segundos y que no haya rivales del mismo grupo); el anuncio del sorteo las indica.'],
         ['Torneos en modo Liga Fantástica', 'Cada fase de un torneo puede jugarse en modo H2H (los puntos fantasy se convierten en goles con el baremo) o en modo Liga Fantástica (cuentan los puntos tal cual). En los partidos sueltos en modo Liga Fantástica gana quien hace más puntos en la jornada del partido. En las fases de grupos en modo Liga Fantástica no hay partidos: cada grupo se ordena por la suma de puntos de sus equipos en las jornadas de la fase (J = puntos de cada jornada). Si empatan, va delante quien ha ganado más jornadas dentro del grupo (JG) y después quien tiene la mejor jornada. Los comodines cuentan en un torneo solo si el admin los ha asignado a ese torneo.'],
         ['Copiar para WhatsApp', 'En Competiciones, el botón "📋 WhatsApp" copia en texto la clasificación que estás viendo (Liga Fantástica total o de una jornada, Liga FILFA con todas sus divisiones, o un torneo con sus grupos y partidos) para pegarla en un grupo de WhatsApp, con las negritas y medallas ya puestas.'],
         ['🎯 Quiniela', 'Si el admin la activa, en Competiciones → 🎯 Quiniela tienes cada jornada una quiniela con los partidos de la Liga FILFA y de los torneos que se juegan con esa jornada de la Liga Fantástica. En cada partido eliges 1, X o 2 (o el resultado exacto en goles, si el admin lo marca así) y pulsas "Enviar quiniela". Puedes cambiarla hasta el cierre de alineaciones (o, si no hay cierre, hasta que se cierre la jornada). Hasta entonces nadie más ve tus pronósticos, salvo el admin y los delegados de quinielas; después se hacen públicos.'],

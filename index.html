@@ -12679,6 +12679,22 @@ const nombreRondaPorCruces = c => c <= 1 ? 'Final' : c === 2 ? 'Semifinales' : c
   : c <= 8 ? 'Octavos de final' : c <= 16 ? 'Dieciseisavos de final' : `Ronda de ${c * 2}`;
 const rondaElim = (fase, r) => (fase?.rondas || [])[r - 1] || null;
 const partidoJugado = m => !!m && m.goles_local != null && m.goles_visitante != null;
+
+// Puntos fantasy guardados en un partido de torneo (sin ventaja local; ver
+// supabase_torneo_estadisticas.sql). ¿Coinciden con los recién calculados?
+const numONull = v => v == null ? null : Number(v);
+const mismoFantasy = (m, fL, fV) => numONull(m.fantasy_local) === fL && numONull(m.fantasy_visitante) === fV;
+
+// Actualiza un partido de torneo. Si aún no se ha ejecutado la migración de
+// las columnas fantasy_*, reintenta sin ellas (el resultado se guarda igual).
+async function actualizarPartidoComp(id, upd) {
+  const r = await sb.from('partidos_competicion').update(upd).eq('id', id);
+  if (r.error && 'fantasy_local' in upd && /fantasy_/.test(r.error.message || '')) {
+    const { fantasy_local, fantasy_visitante, ...resto } = upd;
+    return sb.from('partidos_competicion').update(resto).eq('id', id);
+  }
+  return r;
+}
 const penGanadorId = m => m?.penaltis_ganador === 'L' ? m.participante_local_id : m?.penaltis_ganador === 'V' ? m.participante_visitante_id : null;
 // Goles (o puntos) de un equipo en un partido.
 const golesDe = (m, pid) => Number(pid === m.participante_local_id ? m.goles_local : m.goles_visitante);
@@ -12745,8 +12761,8 @@ function sortearGrupos(ids, nGrupos) {
 }
 
 // ── Formato suizo ──
-// Ver supabase_suizo.sql. Descanso = partido sin visitante (cuenta como
-// victoria cuando el resto de la ronda está jugada).
+// Ver supabase_suizo.sql. Descanso = partido sin visitante (no da puntos;
+// solo se cuenta en la columna "Des" cuando el resto de la ronda está jugada).
 const esDescanso = m => !m.participante_visitante_id;
 
 // Clasificación: puntos, goles a favor, Buchholz (suma de los puntos de los
@@ -12759,7 +12775,7 @@ function clasificacionSuiza(partidos, equipos) {
   partidos.forEach(m => { if (!esDescanso(m)) rondaCompleta[m.ronda] = (rondaCompleta[m.ronda] ?? true) && partidoJugado(m); });
   partidos.forEach(m => {
     if (esDescanso(m)) {
-      if (rondaCompleta[m.ronda] !== false) { const r = fila(m.participante_local_id); r.desc++; r.pts += 3; }
+      if (rondaCompleta[m.ronda] !== false) fila(m.participante_local_id).desc++;
       return;
     }
     if (!partidoJugado(m)) return;
@@ -13392,23 +13408,38 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     const ms = partidos.filter(p => p.grupo_id===gid && p.ronda===ronda);
     if (!ms.length) return;
     setBusy(true);
-    const allPids = [...new Set(ms.flatMap(m=>[m.participante_local_id,m.participante_visitante_id]))];
-    let ptsMap;
-    try { ptsMap = await puntosTorneoJornada(federacion, compSel, allPids, jornada); }
-    catch (e) { flash('Error: ' + e.message); setBusy(false); return; }
-    const ptsLocal = faseAct?.pts_local ?? 0;
-    const updates = ms.map(m=>({
-      id:m.id,
-      goles_local:    ptsToGoles((ptsMap[m.participante_local_id]??0) + ptsLocal, baremo),
-      goles_visitante:ptsToGoles(ptsMap[m.participante_visitante_id]??0, baremo),
-    }));
-    await Promise.all(updates.map(u=>sb.from('partidos_competicion').update({goles_local:u.goles_local,goles_visitante:u.goles_visitante}).eq('id',u.id)));
-    setPartidos(p=>p.map(m=>{const u=updates.find(x=>x.id===m.id);return u?{...m,...u}:m;}));
-    const grupoNom = grupos.find(g => g.id === gid)?.nombre || `Grupo ${gid}`;
-    publicar(fedId, 'admin', `Resultados calculados — ${compAct?.nombre || 'Competición'}, ${grupoNom}, Ronda ${ronda}.`, actorNombre);
-    resolverQuinielaJornada(federacion, jornada);
-    flash(`Ronda ${ronda} calculada`);
-    setBusy(false);
+    try {
+      const allPids = [...new Set(ms.flatMap(m=>[m.participante_local_id,m.participante_visitante_id]))];
+      const ptsMap = await puntosTorneoJornada(federacion, compSel, allPids, jornada);
+      // Sin puntos todavía: no se escribe nada (si no, saldría un 0–0 en todos).
+      if (!Object.keys(ptsMap).length) { flash(`Aún no hay puntos de la J${jornada}`); return; }
+      const ptsLocal = faseAct?.pts_local ?? 0;
+      const cambiaGoles = new Set();
+      const updates = ms.map(m=>({
+        id:m.id,
+        goles_local:    ptsToGoles((ptsMap[m.participante_local_id]??0) + ptsLocal, baremo),
+        goles_visitante:ptsToGoles(ptsMap[m.participante_visitante_id]??0, baremo),
+        fantasy_local:     ptsMap[m.participante_local_id] ?? null,
+        fantasy_visitante: ptsMap[m.participante_visitante_id] ?? null,
+      })).filter(u => {
+        const m = ms.find(x => x.id === u.id);
+        if (m.goles_local !== u.goles_local || m.goles_visitante !== u.goles_visitante) { cambiaGoles.add(u.id); return true; }
+        return !mismoFantasy(m, u.fantasy_local, u.fantasy_visitante);
+      });
+      if (!updates.length) { flash(`Ronda ${ronda}: sin cambios`); return; }
+      const res = await Promise.all(updates.map(({ id, ...upd }) => actualizarPartidoComp(id, upd)));
+      const ok = new Set(updates.filter((u, i) => !res[i].error).map(u => u.id));
+      setPartidos(p=>p.map(m=>{const u=updates.find(x=>x.id===m.id);return u && ok.has(m.id)?{...m,...u}:m;}));
+      const err = res.find(x => x.error)?.error;
+      if (err) flash(`Error en ${updates.length - ok.size} de ${updates.length} partidos: ${err.message}`);
+      // Solo cambian los puntos guardados (no el marcador): sin anuncio.
+      if (![...ok].some(id => cambiaGoles.has(id))) { if (!err) flash(`Ronda ${ronda}: sin cambios`); return; }
+      const grupoNom = grupos.find(g => g.id === gid)?.nombre || `Grupo ${gid}`;
+      publicar(fedId, 'admin', `Resultados calculados — ${compAct?.nombre || 'Competición'}, ${grupoNom}, Ronda ${ronda}.`, actorNombre);
+      resolverQuinielaJornada(federacion, jornada);
+      if (!err) flash(`Ronda ${ronda} calculada`);
+    } catch (e) { flash('Error: ' + e.message); }
+    finally { setBusy(false); }
   };
 
   // ── Calcular resultado de un partido suelto ─────────────────
@@ -13424,6 +13455,8 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     let ptsMap;
     try { ptsMap = await puntosTorneoJornada(federacion, compSel, pids, m.jornada_fantasy); }
     catch (e) { flash('Error: ' + e.message); setBusy(false); return null; }
+    // Sin puntos todavía: no se escribe nada (si no, saldría un 0–0).
+    if (!Object.keys(ptsMap).length) { flash(`Aún no hay puntos de la J${m.jornada_fantasy}`); setBusy(false); return null; }
     const ptsLocal = faseAct?.pts_local ?? 0;
     // Modo Liga Fantástica: el "resultado" son los puntos (sin baremo); gana quien hace más.
     const [gL, gV] = esPuntos
@@ -13444,17 +13477,21 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
       || pen.penaltis_ganador !== (m.penaltis_ganador ?? null) || !!m.penaltis_detalle?.manual);
     // Recalcular: el partido ya tenía resultado (se sobrescribe con los puntos actuales).
     const recalculo = m.goles_local != null;
-    const nuevo = { ...m, goles_local: gL, goles_visitante: gV, ...(tocaPen ? pen : {}) };
+    const fL = ptsMap[m.participante_local_id] ?? null, fV = ptsMap[m.participante_visitante_id] ?? null;
+    const nuevo = { ...m, goles_local: gL, goles_visitante: gV, fantasy_local: fL, fantasy_visitante: fV, ...(tocaPen ? pen : {}) };
     const nomL = nomMap[m.participante_local_id] || 'Local';
     const nomV = nomMap[m.participante_visitante_id] || 'Visitante';
     const nomPid = pid => nomMap[pid] || '?';
     const txtPen = penPendiente ? ` (penaltis pendientes del cierre de la J${m.jornada_fantasy})` : (tocaPen && textoPenaltis(nuevo, nomPid) ? ` ${textoPenaltis(nuevo, nomPid)}` : '');
-    if (recalculo && gL === m.goles_local && gV === m.goles_visitante && !cambiaPen) {
+    const sinCambios = recalculo && gL === m.goles_local && gV === m.goles_visitante && !cambiaPen;
+    if (sinCambios && mismoFantasy(m, fL, fV)) {
       flash(`Sin cambios: ${gL} — ${gV}${txtPen}`); setBusy(false); return m;
     }
-    const { error } = await sb.from('partidos_competicion').update({ goles_local: gL, goles_visitante: gV, ...(tocaPen ? pen : {}) }).eq('id', m.id);
+    const { error } = await actualizarPartidoComp(m.id, { goles_local: gL, goles_visitante: gV, fantasy_local: fL, fantasy_visitante: fV, ...(tocaPen ? pen : {}) });
     if (error) { flash('Error: ' + error.message); setBusy(false); return null; }
     setPartidos(p => p.map(x => x.id === m.id ? nuevo : x));
+    // Solo se han guardado los puntos (el marcador es el mismo): sin anuncio.
+    if (sinCambios) { flash(`Sin cambios: ${gL} — ${gV}${txtPen}`); setBusy(false); return nuevo; }
     const etiqueta = m.nombre ? `"${m.nombre}"` : `${nomL} vs ${nomV}`;
     const antes = `${m.goles_local}–${m.goles_visitante}${textoPenaltis(m, nomPid) ? ` ${textoPenaltis(m, nomPid)}` : ''}`;
     const desemp = pen.penaltis_detalle?.desempate
@@ -13506,7 +13543,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
       const ptsLocal = faseAct?.pts_local ?? 0;
       const fedCfg = { ...federacion, ...penCfgGuardada };
       let ps = [...partidos];
-      const cambios = [], sinPuntos = [], penPendientes = [];
+      const cambios = [], soloFantasy = [], fallos0 = [], sinPuntos = [], penPendientes = [];
       for (const j of js) {
         // Ida antes que vuelta: la tanda de la vuelta depende del global.
         const msJ = conJ.filter(m => m.jornada_fantasy === j).sort((a, b) => (a.partido_n ?? 1) - (b.partido_n ?? 1));
@@ -13527,18 +13564,24 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
           const cambia = gL !== m.goles_local || gV !== m.goles_visitante
             || (tocaPen && (pen.penaltis_local !== (m.penaltis_local ?? null) || pen.penaltis_visitante !== (m.penaltis_visitante ?? null)
                             || pen.penaltis_ganador !== (m.penaltis_ganador ?? null)));
-          if (!cambia) continue;
-          const upd = { goles_local: gL, goles_visitante: gV, ...(tocaPen ? pen : {}) };
-          cambios.push({ m, upd });
+          const fL = pts[m.participante_local_id] ?? null, fV = pts[m.participante_visitante_id] ?? null;
+          // Si solo cambian los puntos guardados, se escriben sin contarlo como resultado nuevo.
+          if (!cambia && mismoFantasy(m, fL, fV)) continue;
+          const upd = { goles_local: gL, goles_visitante: gV, fantasy_local: fL, fantasy_visitante: fV, ...(tocaPen ? pen : {}) };
+          (cambia ? cambios : soloFantasy).push({ m, upd });
           ps = ps.map(x => x.id === m.id ? { ...x, ...upd } : x);
         }
       }
-      const res = await Promise.all(cambios.map(c => sb.from('partidos_competicion').update(c.upd).eq('id', c.m.id)));
-      const fallos = cambios.filter((c, i) => res[i].error);
+      const todos = [...cambios, ...soloFantasy];
+      const resTodos = await Promise.all(todos.map(c => actualizarPartidoComp(c.m.id, c.upd)));
+      const res = resTodos.slice(0, cambios.length);
+      todos.forEach((c, i) => { if (i >= cambios.length && resTodos[i].error) fallos0.push(c); });
+      const fallos = [...cambios.filter((c, i) => res[i].error), ...fallos0];
       const ok = cambios.filter((c, i) => !res[i].error);
+      const okFantasy = soloFantasy.filter(c => !fallos0.includes(c));
       // Los que fallaron vuelven a su valor anterior.
       ps = ps.map(x => fallos.some(c => c.m.id === x.id) ? (partidos.find(p => p.id === x.id) || x) : x);
-      setPartidos(prev => prev.map(x => { const c = ok.find(c => c.m.id === x.id); return c ? { ...x, ...c.upd } : x; }));
+      setPartidos(prev => prev.map(x => { const c = ok.find(c => c.m.id === x.id) || okFantasy.find(c => c.m.id === x.id); return c ? { ...x, ...c.upd } : x; }));
       if (ok.length) {
         const nom = pid => nomMap[pid] || '?';
         const lineas = ok.map(({ m, upd }) => {
@@ -13556,7 +13599,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
         sinPuntos.length ? `sin puntos todavía: ${sinPuntos.map(j => 'J' + j).join(', ')}` : '',
         penPendientes.length ? `${penPendientes.length} con penaltis pendientes del cierre de la jornada` : '',
       ].filter(Boolean).join(' · ');
-      flash(fallos.length ? `Error en ${fallos.length} partido${fallos.length === 1 ? '' : 's'} (${res.find(r => r.error).error.message}) · ${partes}` : partes);
+      flash(fallos.length ? `Error en ${fallos.length} partido${fallos.length === 1 ? '' : 's'} (${resTodos.find(r => r.error).error.message}) · ${partes}` : partes);
       return ps;
     } catch (e) { flash('Error: ' + e.message); return null; }
     finally { setBusy(false); }
@@ -14616,7 +14659,7 @@ function TablaSuiza({ filas, nombre, estiloFila }) {
           <th style={{...th, textAlign:'left'}}>#</th>
           <th style={{...th, textAlign:'left'}}>Equipo</th>
           {['PJ','G','E','P'].map(h => <th key={h} style={th}>{h}</th>)}
-          {conDesc && <th style={th} title="Descansos (cuentan como victoria)">Des</th>}
+          {conDesc && <th style={th} title="Descansos (no dan puntos)">Des</th>}
           {['GF','GC','Dif'].map(h => <th key={h} style={th}>{h}</th>)}
           <th style={th} title="Buchholz: suma de los puntos de los rivales">Bh</th>
           <th style={th}>Pts</th>
@@ -14638,7 +14681,7 @@ function TablaSuiza({ filas, nombre, estiloFila }) {
         </tbody>
       </table>
       <p style={{fontSize:'.74rem', color:'var(--texto2)', margin:'.4rem 0 0'}}>
-        Desempate: goles a favor, Buchholz (Bh, suma de los puntos de los rivales) y diferencia de goles.{conDesc ? ' Un descanso cuenta como victoria (3 pts, sin goles).' : ''}
+        Desempate: goles a favor, Buchholz (Bh, suma de los puntos de los rivales) y diferencia de goles.{conDesc ? ' Un descanso no da puntos ni goles.' : ''}
       </p>
     </div>
   );
@@ -14794,9 +14837,10 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
       const ventaja = fase.pts_local ?? 0;
       const ups = ms.map(m => {
         const pL = (pts[m.participante_local_id] ?? 0) + ventaja, pV = pts[m.participante_visitante_id] ?? 0;
-        return { id: m.id, goles_local: esPuntos ? Math.round(pL) : ptsToGoles(pL, baremo), goles_visitante: esPuntos ? Math.round(pV) : ptsToGoles(pV, baremo) };
+        return { id: m.id, goles_local: esPuntos ? Math.round(pL) : ptsToGoles(pL, baremo), goles_visitante: esPuntos ? Math.round(pV) : ptsToGoles(pV, baremo),
+                 fantasy_local: pts[m.participante_local_id] ?? null, fantasy_visitante: pts[m.participante_visitante_id] ?? null };
       });
-      const res = await Promise.all(ups.map(u => sb.from('partidos_competicion').update({ goles_local: u.goles_local, goles_visitante: u.goles_visitante }).eq('id', u.id)));
+      const res = await Promise.all(ups.map(({ id, ...upd }) => actualizarPartidoComp(id, upd)));
       const err = res.find(x => x.error)?.error;
       const ok = new Set(ups.filter((u, i) => !res[i].error).map(u => u.id));
       setPartidos(prev => prev.map(m => { const u = ups.find(x => x.id === m.id); return u && ok.has(m.id) ? { ...m, ...u } : m; }));
@@ -14834,7 +14878,7 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
         {modo === 'clasico'
           ? 'La ronda 1 se sortea; cada ronda siguiente empareja a equipos con puntuación parecida (1.º contra 2.º…, sin repetir rival) cuando la anterior está calculada.'
           : 'Todas las rondas se sortean a la vez, sin repetir rival: el calendario se conoce desde el principio.'}
-        {' '}Con nº impar de equipos, cada ronda descansa uno (cuenta como victoria y nadie descansa dos veces).
+        {' '}Con nº impar de equipos, cada ronda descansa uno (no suma puntos y nadie descansa dos veces).
       </div>
     </div>
 
@@ -15857,6 +15901,230 @@ function SelectorFederacion({ misParticipantes, adminFeds, authUser, onSeleccion
 
 // ── COMPETICIONES ───────────────────────────────────────────────
 // ── VISTA TORNEOS (usuario) ────────────────────────────────────
+// ── Estadísticas de un torneo ──
+// Todo sale de los partidos que la vista de Torneos ya tiene cargados (sin
+// peticiones extra). Descansos y partidos sin jugar no cuentan. Un empate que
+// se decide por penaltis cuenta como empate (la tanda va aparte).
+// Goles: solo fases por goles (en las de "Liga Fantástica" el marcador son
+// puntos). Puntos fantasy: columnas fantasy_* del partido (sin ventaja local);
+// en fases por puntos sin esa columna, el marcador; y en grupos por puntos,
+// los puntos de cada jornada de la fase.
+function calcularEstadisticasTorneo({ fases, partidos, grupos = [] }) {
+  const faseDe = Object.fromEntries(fases.map(f => [f.id, f]));
+  const ordenFase = Object.fromEntries(fases.map((f, i) => [f.id, f.orden ?? i]));
+  const grupoNom = Object.fromEntries(grupos.map(g => [g.id, g.nombre]));
+  const esGoles = m => faseDe[m.fase_id]?.modo !== 'puntos';
+  const jugados = partidos
+    .filter(m => faseDe[m.fase_id] && m.participante_local_id && m.participante_visitante_id && partidoJugado(m))
+    .sort((a, b) => (a.jornada_fantasy ?? 99) - (b.jornada_fantasy ?? 99) || ordenFase[a.fase_id] - ordenFase[b.fase_id]
+                    || (a.ronda ?? 0) - (b.ronda ?? 0) || (a.partido_n ?? 1) - (b.partido_n ?? 1));
+
+  const etiqueta = m => {
+    const f = faseDe[m.fase_id];
+    let det = '';
+    if (f.tipo === 'eliminatoria') {
+      const r = rondaElim(f, m.ronda);
+      det = `${r?.nombre || `Ronda ${m.ronda}`}${r?.formato === 'ida_vuelta' ? (m.partido_n === 2 ? ' (vuelta)' : ' (ida)') : ''}`;
+    } else if (f.tipo === 'grupos') det = `${grupoNom[m.grupo_id] || 'Grupo'}, ronda ${m.ronda}`;
+    else if (f.tipo === 'suiza') det = `ronda ${m.ronda}`;
+    else if (m.nombre) det = m.nombre;
+    return [f.nombre, det, m.jornada_fantasy ? `J${m.jornada_fantasy}` : ''].filter(Boolean).join(' · ');
+  };
+  const fantasy = (m, lado) => {
+    const v = numONull(lado === 'L' ? m.fantasy_local : m.fantasy_visitante);
+    if (v != null || esGoles(m)) return v;
+    return lado === 'L' ? Number(m.goles_local) - (faseDe[m.fase_id]?.pts_local ?? 0) : Number(m.goles_visitante);
+  };
+  const tieneTanda = m => m.penaltis_ganador === 'L' || m.penaltis_ganador === 'V';
+
+  const eq = {};
+  const fila = pid => eq[pid] || (eq[pid] = { pid, pj: 0, g: 0, e: 0, p: 0, gf: 0, gc: 0, penJ: 0, penG: 0, ptsSum: 0, ptsN: 0,
+                                             racha: 0, rachaMax: 0, invicto: 0, invictoMax: 0 });
+  const puntuaciones = [];   // { pid, pts, texto }
+  jugados.forEach(m => {
+    const gL = Number(m.goles_local), gV = Number(m.goles_visitante);
+    [['L', m.participante_local_id, gL, gV], ['V', m.participante_visitante_id, gV, gL]].forEach(([lado, pid, a, b]) => {
+      const r = fila(pid);
+      r.pj++;
+      if (esGoles(m)) { r.gf += a; r.gc += b; }
+      const res = a > b ? 'G' : a < b ? 'P' : 'E';
+      r[res === 'G' ? 'g' : res === 'P' ? 'p' : 'e']++;
+      r.racha = res === 'G' ? r.racha + 1 : 0;         r.rachaMax = Math.max(r.rachaMax, r.racha);
+      r.invicto = res !== 'P' ? r.invicto + 1 : 0;     r.invictoMax = Math.max(r.invictoMax, r.invicto);
+      if (tieneTanda(m)) { r.penJ++; if (m.penaltis_ganador === lado) r.penG++; }
+      const f = fantasy(m, lado);
+      if (f != null && !Number.isNaN(f)) { r.ptsSum += f; r.ptsN++; puntuaciones.push({ pid, pts: f, texto: etiqueta(m) }); }
+    });
+  });
+  // Grupos por puntos (Liga Fantástica): puntos por jornada guardados en la fase.
+  fases.filter(f => f.tipo === 'grupos' && f.modo === 'puntos').forEach(f => {
+    Object.entries(f.puntos || {}).forEach(([pid, porJ]) => Object.entries(porJ || {}).forEach(([j, v]) => {
+      if (v == null || Number.isNaN(Number(v))) return;
+      const r = fila(pid);
+      r.ptsSum += Number(v); r.ptsN++;
+      puntuaciones.push({ pid, pts: Number(v), texto: `${f.nombre} · J${j}` });
+    }));
+  });
+
+  const filas = Object.values(eq).sort((a, b) => (3 * b.g + b.e) - (3 * a.g + a.e) || (b.gf - b.gc) - (a.gf - a.gc)
+                                               || b.gf - a.gf || b.g - a.g);
+  // Récord: todos los empatados en el mejor valor (como mucho 3 a la vista).
+  const mejores = (lista, valor, mayor = true) => {
+    const vs = lista.map(valor).filter(v => v != null && !Number.isNaN(v));
+    if (!vs.length) return null;
+    const top = mayor ? Math.max(...vs) : Math.min(...vs);
+    return { valor: top, items: lista.filter(x => valor(x) === top) };
+  };
+  const jugGoles = jugados.filter(esGoles);
+  return {
+    jugados, filas, puntuaciones,
+    hayGoles: jugGoles.length > 0,
+    hayTandas: jugados.some(tieneTanda),
+    hayPuntos: puntuaciones.length > 0,
+    totalGoles: jugGoles.reduce((s, m) => s + Number(m.goles_local) + Number(m.goles_visitante), 0),
+    numGoles: jugGoles.length,
+    tandas: jugados.filter(tieneTanda).length,
+    goleada: mejores(jugGoles.filter(m => m.goles_local !== m.goles_visitante), m => Math.abs(m.goles_local - m.goles_visitante)),
+    masGoles: mejores(jugGoles, m => Number(m.goles_local) + Number(m.goles_visitante)),
+    mejorPts: mejores(puntuaciones, x => x.pts),
+    peorPts: mejores(puntuaciones, x => x.pts, false),
+    racha: mejores(filas.filter(r => r.rachaMax > 1), r => r.rachaMax),
+    invicto: mejores(filas.filter(r => r.invictoMax > 1), r => r.invictoMax),
+    penaltis: mejores(filas.filter(r => r.penG > 0), r => r.penG),
+    etiqueta, tieneTanda,
+  };
+}
+
+function EstadisticasTorneo({ fases, partidos, grupos, nombre }) {
+  const st = useMemo(() => calcularEstadisticasTorneo({ fases, partidos, grupos }), [fases, partidos, grupos]);
+  const [a, setA] = useState('');
+  const [b, setB] = useState('');
+  const fmt = v => fmtNumPalmares(Math.round(v * 10) / 10);
+  if (!st.jugados.length && !st.puntuaciones.length)
+    return <div className="card"><p style={{color:'var(--texto2)'}}>Aún no hay partidos jugados en este torneo.</p></div>;
+
+  const marcador = m => `${nombre(m.participante_local_id)} ${fmt(m.goles_local)}–${fmt(m.goles_visitante)} ${nombre(m.participante_visitante_id)}${textoPenaltis(m, nombre) ? ` ${textoPenaltis(m, nombre)}` : ''}`;
+  const lista = (items, texto) => {
+    const vis = items.slice(0, 3);
+    return <>{vis.map((x, i) => <div key={i}>{texto(x)}</div>)}
+      {items.length > 3 && <div style={{color:'var(--texto2)'}}>y {items.length - 3} más</div>}</>;
+  };
+  const records = [
+    st.goleada && { t: '💥 Mayor goleada', v: `+${fmt(st.goleada.valor)}`, d: lista(st.goleada.items, m => <>{marcador(m)} <span style={{color:'var(--texto2)'}}>· {st.etiqueta(m)}</span></>) },
+    st.masGoles && { t: '⚽ Más goles en un partido', v: fmt(st.masGoles.valor), d: lista(st.masGoles.items, m => <>{marcador(m)} <span style={{color:'var(--texto2)'}}>· {st.etiqueta(m)}</span></>) },
+    st.mejorPts && { t: '🔝 Mejor puntuación', v: `${fmt(st.mejorPts.valor)} pts`, d: lista(st.mejorPts.items, x => <>{nombre(x.pid)} <span style={{color:'var(--texto2)'}}>· {x.texto}</span></>) },
+    st.peorPts && { t: '🧊 Peor puntuación', v: `${fmt(st.peorPts.valor)} pts`, d: lista(st.peorPts.items, x => <>{nombre(x.pid)} <span style={{color:'var(--texto2)'}}>· {x.texto}</span></>) },
+    st.racha && { t: '🔥 Más victorias seguidas', v: st.racha.valor, d: lista(st.racha.items, r => nombre(r.pid)) },
+    st.invicto && { t: '🛡️ Más partidos seguidos sin perder', v: st.invicto.valor, d: lista(st.invicto.items, r => nombre(r.pid)) },
+    st.penaltis && { t: '🥅 Más tandas de penaltis ganadas', v: st.penaltis.valor, d: lista(st.penaltis.items, r => `${nombre(r.pid)} (${r.penG} de ${r.penJ})`) },
+  ].filter(Boolean);
+
+  const th = { textAlign:'right', padding:'.38rem .45rem', color:'var(--texto2)', whiteSpace:'nowrap' };
+  const td = { textAlign:'right', padding:'.38rem .45rem' };
+  const resumen = [
+    ['Partidos jugados', st.jugados.length],
+    st.hayGoles && ['Goles', st.totalGoles],
+    st.hayGoles && ['Goles por partido', fmt(st.totalGoles / st.numGoles)],
+    st.hayTandas && ['Tandas de penaltis', st.tandas],
+  ].filter(Boolean);
+
+  // Cara a cara
+  const equipos = st.filas.map(r => r.pid).sort((x, y) => nombre(x).localeCompare(nombre(y), 'es'));
+  const entre = a && b && a !== b ? st.jugados.filter(m => [m.participante_local_id, m.participante_visitante_id].sort().join() === [a, b].sort().join()) : [];
+  const bal = entre.reduce((s, m) => {
+    const ga = Number(m.participante_local_id === a ? m.goles_local : m.goles_visitante);
+    const gb = Number(m.participante_local_id === a ? m.goles_visitante : m.goles_local);
+    s[ga > gb ? 'a' : ga < gb ? 'b' : 'e']++;
+    return s;
+  }, { a: 0, e: 0, b: 0 });
+  const sel = (v, set) => (
+    <select value={v} onChange={e => set(e.target.value)}
+            style={{flex:1, minWidth:130, padding:'.3rem .4rem', borderRadius:7, border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', color:'var(--texto)'}}>
+      <option value="">— Equipo —</option>
+      {equipos.map(pid => <option key={pid} value={pid}>{nombre(pid)}</option>)}
+    </select>
+  );
+
+  return (<>
+    <div className="card" style={{marginBottom:'.5rem'}}>
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.5rem'}}>
+        {resumen.map(([t, v]) => (
+          <div key={t} style={{flex:'1 1 120px', padding:'.5rem .6rem', borderRadius:8, background:'var(--fondo-sub)', border:'1px solid var(--borde)'}}>
+            <div style={{fontSize:'.74rem', color:'var(--texto2)'}}>{t}</div>
+            <div style={{fontSize:'1.2rem', fontWeight:700}}>{v}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    {records.length > 0 && (
+      <div className="card" style={{marginBottom:'.5rem'}}>
+        <h3 style={{fontSize:'.9rem', marginBottom:'.5rem'}}>Récords</h3>
+        {records.map(r => (
+          <div key={r.t} style={{display:'flex', gap:'.6rem', padding:'.4rem 0', borderTop:'1px solid var(--borde)', fontSize:'.84rem', flexWrap:'wrap'}}>
+            <div style={{flex:'1 1 180px', fontWeight:600}}>{r.t}</div>
+            <div style={{minWidth:52, fontWeight:700, color:'var(--verde)'}}>{r.v}</div>
+            <div style={{flex:'2 1 220px'}}>{r.d}</div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    {st.filas.length > 0 && (
+      <div className="card" style={{marginBottom:'.5rem'}}>
+        <h3 style={{fontSize:'.9rem', marginBottom:'.3rem'}}>Balance por equipo</h3>
+        <p style={{fontSize:'.74rem', color:'var(--texto2)', margin:'0 0 .4rem'}}>
+          Todas las fases juntas. Un empate decidido por penaltis cuenta como empate.{st.hayPuntos ? ' Media: puntos fantasy por partido (sin ventaja local).' : ''}
+        </p>
+        <div style={{overflowX:'auto'}}>
+          <table style={{fontSize:'.82rem', borderCollapse:'collapse', minWidth:360, width:'100%'}}>
+            <thead><tr>
+              <th style={{...th, textAlign:'left'}}>Equipo</th>
+              <th style={th}>PJ</th><th style={th}>G</th><th style={th}>E</th><th style={th}>P</th>
+              {st.hayGoles && <><th style={th}>GF</th><th style={th}>GC</th><th style={th}>DIF</th></>}
+              {st.hayTandas && <th style={th} title="Tandas de penaltis ganadas / jugadas">Pen</th>}
+              {st.hayPuntos && <th style={th}>Media</th>}
+            </tr></thead>
+            <tbody>
+              {st.filas.map(r => (
+                <tr key={r.pid} style={{borderTop:'1px solid var(--borde)'}}>
+                  <td style={{...td, textAlign:'left', fontWeight:600}}>{nombre(r.pid)}</td>
+                  <td style={td}>{r.pj}</td><td style={td}>{r.g}</td><td style={td}>{r.e}</td><td style={td}>{r.p}</td>
+                  {st.hayGoles && <><td style={td}>{fmt(r.gf)}</td><td style={td}>{fmt(r.gc)}</td>
+                    <td style={td}>{r.gf - r.gc > 0 ? '+' : ''}{fmt(r.gf - r.gc)}</td></>}
+                  {st.hayTandas && <td style={td}>{r.penJ ? `${r.penG}/${r.penJ}` : '—'}</td>}
+                  {st.hayPuntos && <td style={td}>{r.ptsN ? fmt(r.ptsSum / r.ptsN) : '—'}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
+
+    {equipos.length > 1 && (
+      <div className="card" style={{marginBottom:'.5rem'}}>
+        <h3 style={{fontSize:'.9rem', marginBottom:'.5rem'}}>Cara a cara</h3>
+        <div style={{display:'flex', gap:'.4rem', alignItems:'center', flexWrap:'wrap', marginBottom:'.5rem'}}>
+          {sel(a, setA)}<span style={{color:'var(--texto2)'}}>vs</span>{sel(b, setB)}
+        </div>
+        {a && b && a !== b && (entre.length === 0
+          ? <p style={{fontSize:'.84rem', color:'var(--texto2)'}}>No se han enfrentado en este torneo.</p>
+          : <>
+              <p style={{fontSize:'.84rem', margin:'0 0 .4rem'}}>
+                <strong>{nombre(a)}</strong> {bal.a} G · {bal.e} E · {bal.b} G <strong>{nombre(b)}</strong>
+              </p>
+              {entre.map(m => (
+                <div key={m.id} style={{fontSize:'.82rem', padding:'.3rem 0', borderTop:'1px solid var(--borde)'}}>
+                  {marcador(m)} <span style={{color:'var(--texto2)'}}>· {st.etiqueta(m)}</span>
+                </div>
+              ))}
+            </>)}
+      </div>
+    )}
+  </>);
+}
+
 function TorneosVista({ federacion, participantes, isAdmin }) {
   const fedId  = federacion?.id;
   const baremo = useMemo(() => {
@@ -15872,6 +16140,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
   const [partidos, setPartidos] = useState([]);
   const [cruces, setCruces]     = useState([]);
   const [cargando, setCargando] = useState(false);
+  const [vistaT, setVistaT]     = useState('fases');   // 'fases' | 'stats'
 
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p]));
 
@@ -15991,7 +16260,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
   return (
     <div>
       <div style={{marginBottom:'.5rem', display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap'}}>
-        <button onClick={()=>{setCompSel(null);setFases([]);setGrupos([]);setPartidos([]);}}
+        <button onClick={()=>{setCompSel(null);setFases([]);setGrupos([]);setPartidos([]);setVistaT('fases');}}
           style={{padding:'.28rem .7rem',borderRadius:7,border:'1.5px solid var(--borde)',
             background:'var(--fondo-alt)',cursor:'pointer',fontSize:'.82rem'}}>
           ← Torneos
@@ -16093,8 +16362,24 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
         </button>}
         {!cargando && fases.length > 0 && <BotonCopiarWA texto={textoTorneoWA} />}
       </div>
-      <div className="card" style={{marginBottom:'.5rem'}}><h2>{compNombre}</h2></div>
-      {cargando ? <div className="loading">Cargando...</div> : fases.map(fase=>(
+      <div className="card" style={{marginBottom:'.5rem'}}>
+        <h2>{compNombre}</h2>
+        {fases.length > 0 && (
+          <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem'}}>
+            {[['fases', '🏆 Competición'], ['stats', '📊 Estadísticas']].map(([k, t]) => (
+              <button key={k} onClick={() => setVistaT(k)}
+                style={{padding:'.3rem .8rem', borderRadius:7, fontSize:'.82rem', cursor:'pointer', fontWeight: vistaT === k ? 700 : 500,
+                        border:`1.5px solid ${vistaT === k ? 'var(--verde)' : 'var(--borde)'}`,
+                        background: vistaT === k ? 'rgba(40,167,69,.12)' : 'var(--fondo-alt)', color:'var(--texto)'}}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {cargando ? <div className="loading">Cargando...</div>
+        : vistaT === 'stats' ? <EstadisticasTorneo fases={fases} partidos={partidos} grupos={grupos} nombre={pid => nomMap[pid]?.nombre || '?'} />
+        : fases.map(fase=>(
         <div key={fase.id}>
           <div style={{fontWeight:700,fontSize:'.9rem',margin:'.75rem 0 .4rem',padding:'.4rem .75rem',
             borderRadius:7,background:'rgba(15,32,68,.09)',borderLeft:'3px solid var(--verde)',
@@ -21270,40 +21555,53 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
     });
 
     // Puntos por jornada fantasy, con los comodines según su ámbito en la Liga FILFA.
+    // Una jornada fantasy sin puntos todavía se salta (si no, saldría 0–0 en
+    // todos sus partidos).
     const ptsMap = {};
+    const jfSinPuntos = new Set();
     try {
       for (const jf of uniqueJfs) {
-        if (pidsByJf[jf].length) Object.assign(ptsMap, await puntosH2HJornada(federacion, pidsByJf[jf], jf));
+        if (!pidsByJf[jf].length) continue;
+        const pts = await puntosH2HJornada(federacion, pidsByJf[jf], jf);
+        if (!Object.keys(pts).length) jfSinPuntos.add(jf);
+        else Object.assign(ptsMap, pts);
       }
     } catch (e) { setCalculando(null); setMsg('Error: ' + e.message); return; }
+    const jfCalc = jf => jf && !jfSinPuntos.has(jf);
+    const txtSinPuntos = jfSinPuntos.size ? `sin puntos todavía: ${[...jfSinPuntos].sort((a, b) => a - b).map(j => 'J' + j).join(', ')}` : '';
 
+    // Solo se escriben los partidos cuyo resultado cambia.
     const nuevosRes = {}; // id → resultado recién calculado (para la predicción)
-    await Promise.all(ms.map(m => {
-      if (!divToJf[m.division_id]) return Promise.resolve();
+    ms.forEach(m => {
+      if (!jfCalc(divToJf[m.division_id])) return;
       const veDiv = vueltasExtra.filter(ve => !ve.division_id || ve.division_id === m.division_id);
       const { ptsLocal } = getVueltaInfo(j_h2h, federacion?.h2h_jornadas_base, ptsLocalV1, ptsLocalV2, veDiv);
-      const gl = ptsToGoles((ptsMap[m.local_id] ?? 0) + ptsLocal, baremo);
-      const gv = ptsToGoles(ptsMap[m.visitante_id] ?? 0, baremo);
-      nuevosRes[m.id] = { pts_local: gl, pts_visitante: gv,
-                          fantasy_local: ptsMap[m.local_id] ?? null, fantasy_visitante: ptsMap[m.visitante_id] ?? null };
-      return sb.from('h2h_partidos').update({
-        pts_local: gl, pts_visitante: gv,
-        fantasy_local: ptsMap[m.local_id] ?? null,
-        fantasy_visitante: ptsMap[m.visitante_id] ?? null,
-      }).eq('id', m.id);
-    }));
+      const r = { pts_local: ptsToGoles((ptsMap[m.local_id] ?? 0) + ptsLocal, baremo),
+                  pts_visitante: ptsToGoles(ptsMap[m.visitante_id] ?? 0, baremo),
+                  fantasy_local: ptsMap[m.local_id] ?? null, fantasy_visitante: ptsMap[m.visitante_id] ?? null };
+      if (Object.keys(r).some(k => (m[k] ?? null) !== r[k])) nuevosRes[m.id] = r;
+    });
+    const ids = Object.keys(nuevosRes);
+    const res = await Promise.all(ids.map(id => sb.from('h2h_partidos').update(nuevosRes[id]).eq('id', id)));
+    const fallos = ids.filter((id, i) => res[i].error);
+    fallos.forEach(id => delete nuevosRes[id]);
+    const err = res.find(x => x.error)?.error;
 
     setCalculando(null);
-    await cargar();
+    if (ids.length > fallos.length) await cargar();
     const detalle = divIds.map(did => {
       const jf = divToJf[did];
-      if (!jf) return null;
+      if (!jfCalc(jf)) return null;
       const nom = divisiones.find(d => d.id === did)?.nombre || (did == null ? 'General' : `Div ${did}`);
       return `${nom}→J${jf}`;
     }).filter(Boolean).join(', ');
+    if (err) setMsg(`Error en ${fallos.length} de ${ids.length} partidos: ${err.message}${txtSinPuntos ? ` · ${txtSinPuntos}` : ''}`);
+    else if (!detalle) setMsg(`J${j_h2h}: aún no hay puntos (${txtSinPuntos.replace('sin puntos todavía: ', '')})`);
+    else if (!ids.length) setMsg(`J${j_h2h}: sin cambios${txtSinPuntos ? ` · ${txtSinPuntos}` : ''}`);
+    else setMsg(`J${j_h2h} calculada${txtSinPuntos ? ` · ${txtSinPuntos}` : ''}`);
+    setTimeout(() => setMsg(''), err || txtSinPuntos ? 6000 : 3000);
+    if (ids.length === fallos.length) return;   // nada escrito: ni anuncio, ni predicción, ni quiniela
     publicar(federacion?.id, 'admin', `H2H J${j_h2h} calculada automáticamente (${detalle})`, actorNombre);
-    setMsg(`J${j_h2h} calculada`);
-    setTimeout(() => setMsg(''), 3000);
     // Los logros NO se recalculan aquí: solo al cerrar y archivar la jornada
     // fantasy o con el botón "Recalcular logros".
     // Predicción en segundo plano (solo el admin; la crónica sale al cerrar la jornada fantasy).
@@ -21312,7 +21610,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
       partidos: partidos.map(m => nuevosRes[m.id] ? { ...m, ...nuevosRes[m.id] } : m),
     });
     // Quinielas de las jornadas fantasy implicadas (si ya estaban archivadas y completas).
-    uniqueJfs.forEach(jf => resolverQuinielaJornada(federacion, jf));
+    uniqueJfs.filter(jfCalc).forEach(jf => resolverQuinielaJornada(federacion, jf));
   };
 
   const moverCrit = (idx, dir) => {
@@ -21507,18 +21805,30 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
     }));
 
   const guardarTodo = async () => {
+    // Solo los partidos que el admin ha cambiado en el formulario: así no se
+    // pisan resultados calculados después de cargar la pantalla (ni se manda
+    // una petición por cada partido de la temporada).
+    const num = v => v === '' || v == null ? null : Number(v);
+    const cambios = partidos.map(m => {
+      const r = resultados[m.id];
+      if (!r) return null;
+      const gl = r.gl !== undefined ? num(r.gl) : (m.pts_local ?? null);
+      const gv = r.gv !== undefined ? num(r.gv) : (m.pts_visitante ?? null);
+      return gl !== (m.pts_local ?? null) || gv !== (m.pts_visitante ?? null) ? { id: m.id, pts_local: gl, pts_visitante: gv } : null;
+    }).filter(Boolean);
+    if (!cambios.length) { setMsg('No hay cambios que guardar'); setTimeout(() => setMsg(''), 2500); return; }
     setGuardando(true);
-    await Promise.all(partidos.map(m => {
-      const r = resultados[m.id] || {};
-      const gl = r.gl === '' ? null : (r.gl !== undefined ? Number(r.gl) : null);
-      const gv = r.gv === '' ? null : (r.gv !== undefined ? Number(r.gv) : null);
-      return sb.from('h2h_partidos').update({ pts_local: gl, pts_visitante: gv }).eq('id', m.id);
-    }));
+    const res = await Promise.all(cambios.map(c => sb.from('h2h_partidos').update({ pts_local: c.pts_local, pts_visitante: c.pts_visitante }).eq('id', c.id)));
     setGuardando(false);
-    publicar(federacion?.id, 'admin', 'Resultados de Liga FILFA guardados', actorNombre);
-    setMsg('Resultados guardados');
-    setTimeout(() => setMsg(''), 2500);
-    cargar();
+    const fallos = res.filter(x => x.error);
+    if (fallos.length < cambios.length) {
+      publicar(federacion?.id, 'admin', 'Resultados de Liga FILFA guardados', actorNombre);
+      cargar();
+    }
+    setMsg(fallos.length
+      ? `Error en ${fallos.length} de ${cambios.length} partidos: ${fallos[0].error.message}`
+      : `${cambios.length} resultado${cambios.length === 1 ? '' : 's'} guardado${cambios.length === 1 ? '' : 's'}`);
+    setTimeout(() => setMsg(''), fallos.length ? 6000 : 2500);
   };
 
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p.nombre]));
@@ -22241,7 +22551,8 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Liga FILFA — Estadísticas', 'Contador de jornadas en cada posición de la clasificación H2H: cuántas veces lideró cada equipo, cuántas estuvo en el podio o en el farolillo.'],
         ['Liga FILFA — 🔮 Predicción', 'Probabilidad de que cada equipo termine en cada puesto de la Liga FILFA, por división. Se simulan 10.000 veces todos los partidos pendientes del calendario: los puntos fantasy de cada equipo se sortean según su nivel estimado (con sus puntos de la Liga Fantástica, igual que en la predicción de la Liga Fantástica), el local suma su bonus de esa vuelta y se pasan a goles con el baremo de la liga; se tienen en cuenta los enfrentamientos directos que quedan y los criterios de desempate configurados. Verás el puesto esperado, la probabilidad de ser campeón y de terminar en el podio y, si el admin ha configurado colores de clasificación, la probabilidad de terminar en cada zona (por ejemplo, la de descenso). Pulsa un equipo para ver sus puntos esperados al final y su probabilidad en cada puesto. Debajo verás la clasificación final estimada (puntos más probables de cada equipo con su rango en 8 de cada 10 simulaciones, y goles a favor, en contra y diferencia esperados) y "¿Cuántos puntos hacen falta?": por ejemplo, con 25 puntos un 90% de bajar y con 28 un 5%, o con 51 un 50% de ser campeón (incluye los desempates). La calcula el admin; es una estimación, no tiene en cuenta fichajes, lesiones, alineaciones ni comodines futuros.'],
         ['Torneos', 'Muestra las competiciones creadas por el admin. En las fases de grupos verás la tabla de clasificación de cada grupo y el calendario de partidos por ronda.'],
-        ['Formato suizo', 'Una clasificación única en la que cada equipo juega unas pocas rondas (3 por defecto) sin repetir rival. Según el torneo, todas las rondas se sortean al principio o cada ronda empareja a equipos con puntuación parecida según la clasificación del momento. Victoria 3 puntos, empate 1. Desempate: goles a favor, Buchholz (suma de los puntos de los rivales a los que te enfrentaste) y diferencia de goles. Con nº impar de equipos, en cada ronda descansa uno: cuenta como victoria y nadie descansa dos veces.'],
+        ['Estadísticas del torneo', 'En cada torneo, la pestaña 📊 Estadísticas reúne todas sus fases: partidos y goles, récords (mayor goleada, más goles en un partido, mejor y peor puntuación, rachas de victorias y sin perder, tandas ganadas), el balance de cada equipo (con su media de puntos fantasy por partido, sin la ventaja local) y el cara a cara entre dos equipos. Un empate decidido por penaltis cuenta como empate. En las fases "Liga Fantástica" no se cuentan goles, solo puntos.'],
+        ['Formato suizo','Una clasificación única en la que cada equipo juega unas pocas rondas (3 por defecto) sin repetir rival. Según el torneo, todas las rondas se sortean al principio o cada ronda empareja a equipos con puntuación parecida según la clasificación del momento. Victoria 3 puntos, empate 1. Desempate: goles a favor, Buchholz (suma de los puntos de los rivales a los que te enfrentaste) y diferencia de goles. Con nº impar de equipos, en cada ronda descansa uno: no suma puntos y nadie descansa dos veces.'],
         ['Eliminatorias', 'Una fase eliminatoria se muestra como un cuadro, con una columna por ronda. Cada ronda puede ser a partido único o a ida y vuelta (se suman los dos partidos; si la liga lo activa, después cuentan los goles fuera). Si sigue el empate y la ronda tiene penaltis, se decide en una tanda tras el partido (en ida y vuelta, tras la vuelta). Si no, el admin decide quién pasa. Los equipos exentos pasan de ronda sin jugar. En cuadro fijo, los cruces de las rondas siguientes se ven desde el principio ("Ganador C1") y se rellenan solos.'],
         ['Torneos en modo Liga Fantástica', 'Cada fase de un torneo puede jugarse en modo H2H (los puntos fantasy se convierten en goles con el baremo) o en modo Liga Fantástica (cuentan los puntos tal cual). En los partidos sueltos en modo Liga Fantástica gana quien hace más puntos en la jornada del partido. En las fases de grupos en modo Liga Fantástica no hay partidos: cada grupo se ordena por la suma de puntos de sus equipos en las jornadas de la fase (J = puntos de cada jornada). Si empatan, va delante quien ha ganado más jornadas dentro del grupo (JG) y después quien tiene la mejor jornada. Los comodines cuentan en un torneo solo si el admin los ha asignado a ese torneo.'],
         ['Copiar para WhatsApp', 'En Competiciones, el botón "📋 WhatsApp" copia en texto la clasificación que estás viendo (Liga Fantástica total o de una jornada, Liga FILFA con todas sus divisiones, o un torneo con sus grupos y partidos) para pegarla en un grupo de WhatsApp, con las negritas y medallas ya puestas.'],

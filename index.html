@@ -7912,6 +7912,32 @@ function ListaPenaltis({ items }) {
   );
 }
 
+// Aviso cuando Supabase rechaza un cambio por estar cerrada la jornada
+// (supabase_bloqueo_alineaciones.sql).
+const MSG_ALINEACION_CERRADA = 'La jornada está cerrada: solo se pueden cambiar los jugadores de partidos aplazados. Recarga la alineación.';
+const textoErrorAlineacion = e => /alineacion_cerrada/.test(e?.message || '') ? MSG_ALINEACION_CERRADA
+  : /sin_permiso/.test(e?.message || '') ? 'No puedes cambiar la alineación de este equipo.' : (e?.message || 'Error');
+
+// Guarda la alineación completa de un equipo en una jornada (sustituye la
+// anterior) en una sola petición: la RPC guardar_alineacion comprueba en
+// Supabase que, con la jornada cerrada, solo cambian los aplazados. Si aún no
+// se ha ejecutado el SQL, guarda como antes (upsert + borrar lo que sobra).
+// Devuelve null o el texto del error.
+async function guardarFilasAlineacion(participanteId, jornada, registros) {
+  const { error } = await sb.rpc('guardar_alineacion', { p_participante_id: participanteId, p_jornada: jornada, p_filas: registros });
+  if (!error) return null;
+  const falta = /guardar_alineacion/.test(error.message) && /Could not find|does not exist|schema cache/i.test(error.message);
+  if (!falta) return textoErrorAlineacion(error);
+  if (registros.length) {
+    const { error: e1 } = await sb.from('alineaciones').upsert(registros, { onConflict: 'participante_id,jornada,jugador_id' });
+    if (e1) return textoErrorAlineacion(e1);
+  }
+  // Si falla aquí quedan filas sobrantes, pero sin pérdida de datos.
+  const q = sb.from('alineaciones').delete().eq('participante_id', participanteId).eq('jornada', jornada);
+  const { error: e2 } = registros.length ? await q.not('jugador_id', 'in', `(${registros.map(r => r.jugador_id).join(',')})`) : await q;
+  return e2 ? textoErrorAlineacion(e2) : null;
+}
+
 function Alineacion({ participanteId, participanteNombre, jornadaActual, federacionId, federacion }) {
   const [jornada, setJornada]     = useState(jornadaActual || 1);
   const [cierre, setCierre]       = useState(null);
@@ -8019,28 +8045,29 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
         setHeredadaDe(null);
       }
 
+      const esJornadaPasada = jornada < jornadaActual;
+      const cerrada = !!(cierreRow?.cierre && new Date() > new Date(cierreRow.cierre));
+      const aplSet = new Set((aplData || []).map(r => r.jugador_id));
       const ord = {};
       const pu  = {};
       const pen = {};
       for (const a of fuente) {
         if (Object.prototype.hasOwnProperty.call(e, a.jugador_id)) {
-          const esLes = lesionadosSet.has(a.jugador_id);
+          // Un lesionado sale de la alineación, salvo si la jornada está cerrada
+          // y ya jugó (no se puede tocar).
+          const esLes = lesionadosSet.has(a.jugador_id) && !((cerrada || esJornadaPasada) && !aplSet.has(a.jugador_id));
           e[a.jugador_id] = esLes ? 'F' : (a.es_titular ? 'T' : 'S');
           if (!esLes && !a.es_titular && a.orden_suplente != null) ord[a.jugador_id] = a.orden_suplente;
           if (!esLes && a.es_titular && a.posicion_usada)          pu[a.jugador_id]  = a.posicion_usada;
           if (!esLes && a.es_titular && a.orden_penalti != null)   pen[a.jugador_id] = a.orden_penalti;
         }
       }
-      setPosicionUsada(pu);
 
       // Jugadores que ya no son del equipo: en la alineación guardada pero ni en
       // la plantilla ni cedidos esta jornada.
       const idsActuales = new Set([...plantilla.map(j => j.id), ...cedidos.map(j => j.id)]);
       const idsVendidos = [...new Set(fuente.filter(a => !idsActuales.has(a.jugador_id)).map(a => a.jugador_id))];
 
-      const esJornadaPasada = jornada < jornadaActual;
-      const cerrada = !!(cierreRow?.cierre && new Date() > new Date(cierreRow.cierre));
-      const aplSet = new Set((aplData || []).map(r => r.jugador_id));
       // Jornada abierta: los vendidos salen de la alineación (aún no ha empezado).
       // Jornada cerrada o pasada: los que ya han jugado se quedan como histórico
       // (sus puntos son de este equipo aunque ya no estén en él); los aplazados
@@ -8055,6 +8082,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
           if (historico.includes(a.jugador_id)) {
             e[a.jugador_id] = a.es_titular ? 'T' : 'S';
             if (!a.es_titular && a.orden_suplente != null) ord[a.jugador_id] = a.orden_suplente;
+            if (a.es_titular && a.posicion_usada)          pu[a.jugador_id]  = a.posicion_usada;
             if (a.es_titular && a.orden_penalti != null)   pen[a.jugador_id] = a.orden_penalti;
           }
         }
@@ -8073,6 +8101,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
       setEstado(e);
       setOrdenSup(ord);
+      setPosicionUsada(pu);
       // Compacta a 1..N: al heredar pueden faltar lanzadores (vendidos, lesionados).
       setOrdenPen(Object.fromEntries(Object.entries(pen).sort(([, a], [, b]) => a - b).map(([id], i) => [id, i + 1])));
       setCargandoAli(false);
@@ -8082,7 +8111,8 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
   const FORMACIONES = [[5,4,1],[5,3,2],[5,2,3],[4,5,1],[4,4,2],[4,3,3],[4,2,4],[3,5,2],[3,6,1],[3,4,3],[3,3,4]];
 
-  const bloqueado = !!(cierre && new Date() > new Date(cierre));
+  // Cerrada: pasada la hora de cierre o anterior a la jornada actual (igual que en Supabase).
+  const bloqueado = !!(cierre && new Date() > new Date(cierre)) || jornada < (jornadaActual || 0);
   const nT = Object.values(estado).filter(v => v === 'T').length;
   const nS = Object.values(estado).filter(v => v === 'S').length;
 
@@ -8166,20 +8196,21 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
   const toggleCapitan = async (jugadorId) => {
     if (!sb || bloqueado) return;
+    const antes = capitanId;
     const nuevo = capitanId === jugadorId ? null : jugadorId;
     setCapitanId(nuevo);
-    if (nuevo) {
-      await sb.from('capitanes').upsert({ federacion_id: federacionId, participante_id: participanteId, jornada, jugador_id: nuevo }, { onConflict: 'participante_id,jornada' });
-    } else {
-      await sb.from('capitanes').delete().eq('participante_id', participanteId).eq('jornada', jornada);
-    }
+    const { error } = nuevo
+      ? await sb.from('capitanes').upsert({ federacion_id: federacionId, participante_id: participanteId, jornada, jugador_id: nuevo }, { onConflict: 'participante_id,jornada' })
+      : await sb.from('capitanes').delete().eq('participante_id', participanteId).eq('jornada', jornada);
+    if (error) { setCapitanId(antes); alert(textoErrorAlineacion(error)); }
   };
 
   const toggleComodin = async (tipo) => {
     if (!sb || bloqueado) return;
     if (comodinJornada === tipo) {
       // Desactivar
-      await sb.from('comodines_usados').delete().eq('participante_id', participanteId).eq('jornada', jornada).eq('tipo', tipo);
+      const { error } = await sb.from('comodines_usados').delete().eq('participante_id', participanteId).eq('jornada', jornada).eq('tipo', tipo);
+      if (error) { alert(textoErrorAlineacion(error)); return; }
       setComodinJornada(null);
     } else {
       // Activar: comprobar max uses
@@ -8191,7 +8222,8 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
         alert('No puedes usar dos comodines en la misma jornada. Desactiva el actual primero.');
         return;
       }
-      await sb.from('comodines_usados').insert({ federacion_id: federacionId, participante_id: participanteId, jornada, tipo });
+      const { error } = await sb.from('comodines_usados').insert({ federacion_id: federacionId, participante_id: participanteId, jornada, tipo });
+      if (error) { alert(textoErrorAlineacion(error)); return; }
       setComodinJornada(tipo);
     }
   };
@@ -8251,11 +8283,9 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
       ...titulares.map(j => ({ participante_id: participanteId, jornada, jugador_id: j.id, es_titular: true, orden_suplente: null, posicion_usada: newPosUsada[j.id] ?? null, orden_penalti: null })),
       ...suplentes.map((j, i) => ({ participante_id: participanteId, jornada, jugador_id: j.id, es_titular: false, orden_suplente: i + 1, posicion_usada: null, orden_penalti: null })),
     ];
-    const { error: errUps } = await sb.from('alineaciones').upsert(registros, { onConflict: 'participante_id,jornada,jugador_id' });
-    if (errUps) { alert('Error al guardar: ' + errUps.message); setGuardando(false); return; }
-    const nuevosIds = registros.map(r => r.jugador_id);
-    await sb.from('alineaciones').delete().eq('participante_id', participanteId).eq('jornada', jornada).not('jugador_id', 'in', `(${nuevosIds.join(',')})`);
+    const errAle = await guardarFilasAlineacion(participanteId, jornada, registros);
     setGuardando(false);
+    if (errAle) { alert('Error al guardar: ' + errAle); return; }
     setHeredadaDe(null);
     setMsg('✓ Alineación aleatoria guardada');
     setTimeout(() => setMsg(''), 3000);
@@ -8278,24 +8308,9 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
         posicion_usada: v === 'T' ? (posicionUsada[jugadorId] ?? null) : null,
         orden_penalti:  v === 'T' ? (ordenPen[jugadorId] ?? null) : null,
       }));
-    // Paso 1: upsert — si falla aquí los datos anteriores quedan intactos
-    if (registros.length) {
-      const { error: errUps } = await sb.from('alineaciones')
-        .upsert(registros, { onConflict: 'participante_id,jornada,jugador_id' });
-      if (errUps) { alert('Error al guardar: ' + errUps.message); setGuardando(false); return; }
-    }
-    // Paso 2: borrar filas obsoletas (jugadores movidos a 'F')
-    // Si falla quedan filas sobrantes pero sin pérdida de datos
-    const nuevosIds = registros.map(r => r.jugador_id);
-    if (nuevosIds.length > 0) {
-      await sb.from('alineaciones')
-        .delete().eq('participante_id', participanteId).eq('jornada', jornada)
-        .not('jugador_id', 'in', `(${nuevosIds.join(',')})`);
-    } else {
-      await sb.from('alineaciones')
-        .delete().eq('participante_id', participanteId).eq('jornada', jornada);
-    }
+    const errGuardar = await guardarFilasAlineacion(participanteId, jornada, registros);
     setGuardando(false);
+    if (errGuardar) { alert('Error al guardar: ' + errGuardar); return; }
     setHeredadaDe(null);
     setMsg('✓ Alineación guardada');
     setTimeout(() => setMsg(''), 3000);
@@ -23101,7 +23116,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Tandas de penaltis', 'En las fases de partidos sueltos de un torneo con penaltis activados, un empate se decide en una tanda cuando la jornada está cerrada y archivada. Lanza primero el local; un lanzador marca si hace al menos los puntos que fija la liga (6 por defecto, sin el doble del capitán). Lanzan tus titulares que jugaron en tu orden de penaltis (los que no jugaron se quitan y los demás suben; los que no tienen orden van detrás) y después los suplentes que entraron. Tras los lanzamientos fijos (5 por defecto) hay muerte súbita hasta el 11.º y la lista vuelve a empezar. Si aun así no hay ganador, pasa el equipo cuyo lanzador hace más puntos en la primera pareja distinta, después el de más puntos fantasy en la jornada, después el de más puntos en la Liga Fantástica hasta esa jornada y, por último, sorteo. En la quiniela el empate sigue siendo X.'],
         ['Copia de jornada anterior', 'Si no has guardado alineación para la jornada actual, el sistema muestra la última registrada como referencia.'],
         ['Sustituciones automáticas', 'Si un jugador titular disputa 0 minutos, el sistema entra automáticamente al suplente disponible más prioritario (según el orden en que los colocaste en el banquillo) cuya posición sea compatible con alguna de las formaciones permitidas. Un suplente que también haya disputado 0 minutos nunca entra como sustituto. Si el suplente tiene doble posición, puede entrar en cualquiera de sus dos posiciones siempre que una encaje con la formación. Los porteros no participan en este mecanismo.'],
-        ['Partidos aplazados', 'Si el partido de un equipo real queda aplazado, el admin lo marca y los jugadores afectados muestran el indicador ⏸ APL en tu alineación. Con la jornada cerrada solo puedes cambiar esos jugadores (aún no han jugado); los que ya jugaron quedan fijos. Si vendes a un jugador que ya jugó esa jornada, sus puntos siguen contando para ti; si vendes a uno aplazado, lo pierdes para esa jornada y su nuevo dueño puede alinearlo.'],
+        ['Partidos aplazados', 'Si el partido de un equipo real queda aplazado, el admin lo marca y los jugadores afectados muestran el indicador ⏸ APL en tu alineación. Con la jornada cerrada solo puedes cambiar esos jugadores (aún no han jugado); los que ya jugaron quedan fijos. Si vendes a un jugador que ya jugó esa jornada, sus puntos siguen contando para ti; si vendes a uno aplazado, lo pierdes para esa jornada y su nuevo dueño puede alinearlo. Con la jornada cerrada tampoco se pueden cambiar el capitán ni los comodines. Una jornada está cerrada cuando pasa su hora de cierre, cuando se archiva o cuando ya es anterior a la jornada actual; si el admin mueve el cierre a una fecha futura, vuelve a abrirse. Lo comprueba también el servidor, no solo la app.'],
       ]
     },
     {

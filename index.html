@@ -12766,6 +12766,33 @@ const ventajaRonda = (fase, r) => {
 const ventajaLocal = (fase, m) => fase?.tipo === 'eliminatoria' ? ventajaRonda(fase, m?.ronda) : (fase?.pts_local ?? 0);
 // Cruces que hay (o habrá, en cuadro fijo) en una ronda.
 const crucesEnRonda = (cruces, r) => Math.max(0, ...cruces.filter(c => c.ronda === r).map(c => c.posicion));
+// Rondas de clasificación (3.er y 4.º puesto, puestos 5.º-8.º…): ronda.clasif =
+// { de: ronda de la que salen sus equipos, toma: 'perdedores' | 'ganadores',
+//   puesto: el que se lleva el ganador (el perdedor, el siguiente) o null si es
+//   una ronda intermedia }. No son del cuadro principal: el campeón sale de la
+//   última ronda que no es de clasificación (la final), esté donde esté.
+const clasifRonda = (fase, r) => rondaElim(fase, r)?.clasif || null;
+const rondaFinalElim = fase => {
+  const rs = fase?.rondas || [];
+  for (let i = rs.length - 1; i >= 0; i--) if (!rs[i]?.clasif) return i + 1;
+  return 0;
+};
+// De dónde salen los equipos de la ronda r: { de, toma }.
+const fuenteRonda = (fase, r) => {
+  const cl = clasifRonda(fase, r);
+  if (cl) return { de: Number(cl.de) || 0, toma: cl.toma === 'ganadores' ? 'ganadores' : 'perdedores' };
+  for (let j = r - 1; j >= 1; j--) if (!clasifRonda(fase, j)) return { de: j, toma: 'ganadores' };
+  return null;
+};
+// Ronda a la que van los ganadores o los perdedores de la ronda r (0 = ninguna).
+const destinoRonda = (fase, r, toma) => {
+  const n = (fase?.rondas || []).length;
+  for (let j = r + 1; j <= n; j++) { const f = fuenteRonda(fase, j); if (f && f.de === r && f.toma === toma) return j; }
+  return 0;
+};
+const perdedorCruce = (c, ganador) => !ganador || c.exento || !c.local_id || !c.visitante_id ? null
+  : ganador === c.local_id ? c.visitante_id : c.local_id;
+const ordinalPuesto = p => `${p}${p === 1 || p === 3 ? '.er' : '.º'}`;
 
 // ── Sorteos ──
 // Barajado Fisher-Yates (con crypto si está disponible).
@@ -13161,11 +13188,17 @@ function CuadroEliminatoria({ fase, cruces, partidos, nombre }) {
   const rondas = fase.rondas || [];
   const cs = cruces.filter(c => c.fase_id === fase.id);
   if (!rondas.length) return <p style={{color:'var(--texto2)', fontSize:'.85rem'}}>Rondas pendientes.</p>;
-  const n1 = crucesEnRonda(cs, 1);
+  // Cruces esperados en cuadro fijo: la mitad de los de la ronda de la que salen.
+  const esperados = {};
+  const nEsperados = r => {
+    if (esperados[r] != null) return esperados[r];
+    const fu = r > 1 ? fuenteRonda(fase, r) : null;
+    return esperados[r] = !fu ? crucesEnRonda(cs, r) : fu.de >= 1 && fu.de < r ? Math.ceil(nEsperados(fu.de) / 2) : 0;
+  };
   const cols = rondas.map((ronda, i) => {
     const r = i + 1;
     let total = crucesEnRonda(cs, r);
-    if (fase.cuadro === 'fijo' && r > 1) total = Math.max(total, Math.ceil(n1 / 2 ** (r - 1)));
+    if (fase.cuadro === 'fijo' && r > 1) total = Math.max(total, nEsperados(r));
     const slots = Array.from({ length: total }, (_, k) => cs.find(c => c.ronda === r && c.posicion === k + 1) || { id: `v_${r}_${k}`, ronda: r, posicion: k + 1, _vacio: true });
     return { ronda, r, slots };
   });
@@ -13175,7 +13208,7 @@ function CuadroEliminatoria({ fase, cruces, partidos, nombre }) {
         {cols.map(({ ronda, r, slots }) => (
           <div key={r} style={{flex:'1 0 195px', display:'flex', flexDirection:'column'}}>
             <div style={{fontWeight:700, fontSize:'.82rem', marginBottom:'.35rem'}}>
-              {ronda.nombre}
+              {ronda.clasif ? '🏅 ' : ''}{ronda.nombre}
               <span style={{display:'block', fontWeight:400, fontSize:'.7rem', color:'var(--texto2)'}}>
                 {ronda.formato === 'ida_vuelta' ? `Ida y vuelta${ronda.jornadas?.some(Boolean) ? ` · J${ronda.jornadas.map(j => j ?? '?').join(' / J')}` : ''}`
                   : `Partido único${ronda.jornadas?.[0] ? ` · J${ronda.jornadas[0]}` : ''}`}{ronda.penaltis ? ' · 🥅' : ''}
@@ -13196,7 +13229,8 @@ function TarjetaCruce({ c, fase, partidos, nombre }) {
   const iv = rondaElim(fase, c.ronda)?.formato === 'ida_vuelta';
   const ms = c._vacio ? [] : partidos.filter(m => m.cruce_id === c.id).sort((a, b) => a.partido_n - b.partido_n);
   const res = c._vacio ? { estado: 'sin_equipos', ganador: null } : resultadoCruce(c, partidos, fase);
-  const huecoAnt = k => fase.cuadro === 'fijo' && c.ronda > 1 ? `Ganador C${2 * c.posicion - 1 + k}` : 'Por decidir';
+  const fu = c.ronda > 1 ? fuenteRonda(fase, c.ronda) : null;
+  const huecoAnt = k => fase.cuadro === 'fijo' && fu ? `${fu.toma === 'perdedores' ? 'Perdedor' : 'Ganador'} C${2 * c.posicion - 1 + k}` : 'Por decidir';
   const fila = (pid, k) => {
     const gana = res.ganador && res.ganador === pid, pierde = res.ganador && pid && res.ganador !== pid;
     return (
@@ -14259,19 +14293,26 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       cs = cs.map(x => x.id === c.id ? c2 : x);
       setCruces(prev => prev.map(x => x.id === c.id ? c2 : x));
       if (g) {
-        const sig = rondaElim(fase, c.ronda + 1);
-        publicar(fedId, 'admin', `${compNombre} · ${rondaElim(fase, c.ronda)?.nombre || `Ronda ${c.ronda}`}: ${textoCruce(c2, res, fase, nom)}${sig ? ` → ${sig.nombre}` : rondas.length === c.ronda ? ' 🏆' : ''}.`, actorNombre);
+        const sig = rondaElim(fase, destinoRonda(fase, c.ronda, 'ganadores'));
+        const cl = clasifRonda(fase, c.ronda), pc = parseInt(cl?.puesto);
+        const cola = sig ? ` → ${sig.nombre}` : c.ronda === rondaFinalElim(fase) ? ' 🏆' : cl && pc >= 3 ? ` → ${ordinalPuesto(pc)} puesto` : '';
+        publicar(fedId, 'admin', `${compNombre} · ${rondaElim(fase, c.ronda)?.nombre || `Ronda ${c.ronda}`}: ${textoCruce(c2, res, fase, nom)}${cola}.`, actorNombre);
       }
     }
-    if (fase.cuadro === 'fijo' && rondaElim(fase, c.ronda + 1)) {
-      const sig = await colocarEnSiguiente(c2, g, ps, cs, fase);
-      if (sig) cs = cs.some(x => x.id === sig.id) ? cs.map(x => x.id === sig.id ? sig : x) : [...cs, sig];
+    // Cuadro fijo: el ganador (y el perdedor, si hay ronda de clasificación) a su cruce.
+    if (fase.cuadro === 'fijo') {
+      for (const [toma, pid] of [['ganadores', g], ['perdedores', perdedorCruce(c2, g)]]) {
+        const rD = destinoRonda(fase, c.ronda, toma);
+        if (!rD) continue;
+        const sig = await colocarEnSiguiente(c2, pid, ps, cs, fase, rD);
+        if (sig) cs = cs.some(x => x.id === sig.id) ? cs.map(x => x.id === sig.id ? sig : x) : [...cs, sig];
+      }
     }
     return cs; // cruces actualizados (para encadenar varias llamadas)
   };
 
-  const colocarEnSiguiente = async (c, g, ps, cs, fase = faseProp) => {
-    const r = c.ronda + 1, pos = Math.ceil(c.posicion / 2);
+  const colocarEnSiguiente = async (c, g, ps, cs, fase = faseProp, rDest = c.ronda + 1) => {
+    const r = rDest, pos = Math.ceil(c.posicion / 2);
     const lado = c.posicion % 2 ? 'local_id' : 'visitante_id';
     let sig = cs.find(x => x.ronda === r && x.posicion === pos);
     if ((sig?.[lado] ?? null) === g) return null;
@@ -14300,11 +14341,28 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   const setDraft = (r, campo, v) => setDrafts(d => ({ ...d, [r]: { ...(d[r] || {}), [campo]: v } }));
   const anadirRonda = async () => {
     const ult = rondas[rondas.length - 1];
-    const nCr = crucesEnRonda(cruces, rondas.length);
+    const nCr = crucesEnRonda(cruces, rondaFinalElim(fase));
     const nombre = !ult ? 'Ronda 1' : nCr ? nombreRondaPorCruces(Math.ceil(nCr / 2)) : `Ronda ${rondas.length + 1}`;
     if (await guardarFase({ rondas: [...rondas, { nombre, formato: 'unico', jornadas: [null], penaltis: ult ? !!ult.penaltis : true,
                                                   pts_local: ult ? ventajaRonda(fase, rondas.length) : (fase.pts_local ?? 0) }] }))
       flash(`Ronda añadida: ${nombre}`);
+  };
+  // Clasificación por defecto de la ronda r: los perdedores de la ronda
+  // anterior a la final (3.er y 4.º puesto si son dos cruces).
+  const clasifPorDefecto = r => {
+    let rF = 0;
+    for (let j = r - 1; j >= 1; j--) if (!clasifRonda(fase, j)) { rF = j; break; }
+    const de = rF > 1 ? rF - 1 : rF;
+    return { de, toma: 'perdedores', puesto: de && crucesEnRonda(cruces, de) === 2 ? 3 : null };
+  };
+  const anadirRondaClasif = async () => {
+    const cl = clasifPorDefecto(rondas.length + 1);
+    if (!cl.de) { flash('Error: añade antes las rondas del cuadro principal'); return; }
+    const ult = rondas[rondas.length - 1];
+    const nombre = cl.puesto === 3 ? '3.er y 4.º puesto' : 'Clasificación';
+    if (await guardarFase({ rondas: [...rondas, { nombre, formato: 'unico', jornadas: [null], penaltis: !!ult?.penaltis,
+                                                  pts_local: ventajaRonda(fase, rondas.length), clasif: cl }] }))
+      flash(`Ronda de clasificación añadida: ${nombre}. Revisa de qué ronda salen sus equipos y el puesto en juego.`);
   };
   const guardarRonda = async r => {
     const ant = rondas[r - 1];
@@ -14316,6 +14374,12 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     const pl = parseInt(d.pts_local ?? ventajaRonda(fase, r));
     const nueva = { nombre, formato: iv ? 'ida_vuelta' : 'unico', jornadas, penaltis: !!d.penaltis,
                     pts_local: pl >= 0 && pl <= 100 ? pl : 0 };
+    if (d.clasif) {
+      const de = parseInt(d.clasif.de), pu = parseInt(d.clasif.puesto);
+      if (!(de >= 1 && de < r)) { flash('Error: elige de qué ronda anterior salen los equipos de la clasificación'); return; }
+      nueva.clasif = { de, toma: d.clasif.toma === 'ganadores' ? 'ganadores' : 'perdedores', puesto: pu >= 3 && pu <= 300 ? pu : null };
+      if (!rondas.some((x, i) => i !== r - 1 && !x.clasif)) { flash('Error: el cuadro necesita al menos una ronda que no sea de clasificación (la final)'); return; }
+    }
     const csR = cruces.filter(c => c.ronda === r);
     const psR = partidos.filter(m => m.ronda === r && m.cruce_id);
     if (nueva.formato !== ant.formato && conResultado(psR)
@@ -14418,7 +14482,10 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   const puedeSortear = r => (fase.cuadro !== 'fijo' || r === 1) && !cruces.some(c => c.ronda === r && (c.local_id || c.visitante_id));
   const ganadoresDe = r => cruces.filter(c => c.ronda === r).sort((a, b) => a.posicion - b.posicion)
     .map(c => resultadoCruce(c, partidos, fase).ganador).filter(Boolean);
-  const abrirSorteo = r => setSorteo({ r, sel: r > 1 ? ganadoresDe(r - 1) : [], exentos: [], preview: null, patron: false,
+  const perdedoresDe = r => cruces.filter(c => c.ronda === r).sort((a, b) => a.posicion - b.posicion)
+    .map(c => perdedorCruce(c, resultadoCruce(c, partidos, fase).ganador)).filter(Boolean);
+  const equiposFuente = r => { const fu = r > 1 && fuenteRonda(fase, r); return !fu ? [] : fu.toma === 'perdedores' ? perdedoresDe(fu.de) : ganadoresDe(fu.de); };
+  const abrirSorteo = r => setSorteo({ r, sel: equiposFuente(r), exentos: [], preview: null, patron: false,
                                        faseG: fasesGrupos[fasesGrupos.length - 1]?.id ?? '', n: 2, grupos: null, aviso: '',
                                        cond: { puestos: false, mismoGrupo: false } });
   const togSel = id => setSorteo(s => s.sel.includes(id)
@@ -14500,9 +14567,10 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     setCruces(prev => [...prev.filter(c => !idsV.has(c.id)), ...nuevos]);
     const ps = await sincronizarPartidos(nuevos, partidos.filter(m => !idsV.has(m.cruce_id))) || partidos;
     // Cuadro fijo: los exentos pasan ya a la ronda siguiente.
-    if (fase.cuadro === 'fijo' && rondaElim(fase, r + 1)) {
+    const rSig = destinoRonda(fase, r, 'ganadores');
+    if (fase.cuadro === 'fijo' && rSig) {
       for (const c of nuevos.filter(x => x.exento).sort((a, b) => a.posicion - b.posicion)) {
-        const sig = await colocarEnSiguiente(c, c.local_id, ps, cs);
+        const sig = await colocarEnSiguiente(c, c.local_id, ps, cs, fase, rSig);
         if (sig) cs = cs.some(x => x.id === sig.id) ? cs.map(x => x.id === sig.id ? sig : x) : [...cs, sig];
       }
     }
@@ -14532,8 +14600,8 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
           <strong>Equipos: {s.sel.length}{s.exentos.length ? ` (${s.exentos.length} exento${s.exentos.length === 1 ? '' : 's'})` : ''}</strong>
           <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: participantes.map(p => p.id), preview: null }))}>Todos</button>
           <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: [], exentos: [], preview: null }))}>Ninguno</button>
-          {r > 1 && <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: ganadoresDe(r - 1), exentos: [], preview: null }))}>
-            Ganadores de {rondaElim(fase, r - 1)?.nombre}</button>}
+          {r > 1 && fuenteRonda(fase, r) && <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: equiposFuente(r), exentos: [], preview: null }))}>
+            {fuenteRonda(fase, r).toma === 'perdedores' ? 'Perdedores' : 'Ganadores'} de {rondaElim(fase, fuenteRonda(fase, r).de)?.nombre}</button>}
         </div>
         {fasesGrupos.length > 0 && (
           <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.45rem'}}>
@@ -14688,8 +14756,11 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
           (csR.find(c => c.id === a.cruce_id)?.posicion ?? 0) - (csR.find(c => c.id === b.cruce_id)?.posicion ?? 0));
         copiarResultadosJornada(ms, j, `e_${r}_${n}`, ronda.formato === 'ida_vuelta' ? `${ronda.nombre} · ${n === 1 ? 'Ida' : 'Vuelta'}` : ronda.nombre);
       };
-      // En cuadro fijo, de la ronda 2 en adelante los cruces salen de la anterior.
-      const huecos = fase.cuadro === 'fijo' && r > 1 ? Math.ceil(crucesEnRonda(cruces, r - 1) / 2) : 0;
+      // En cuadro fijo, de la ronda 2 en adelante los cruces salen de la anterior
+      // (o, en una ronda de clasificación, de la ronda de la que toma los equipos).
+      const fu = r > 1 ? fuenteRonda(fase, r) : null;
+      const huecos = fase.cuadro === 'fijo' && fu?.de ? Math.ceil(crucesEnRonda(cruces, fu.de) / 2) : 0;
+      const clD = valorRonda(r, 'clasif');
       return (
         <div key={r} style={{border:'1.5px solid var(--borde)', borderRadius:9, padding:'.7rem', marginBottom:'.75rem', background:'var(--fondo-sub)'}}>
           <div style={{display:'flex', alignItems:'center', gap:'.4rem', flexWrap:'wrap', marginBottom:'.5rem', fontSize:'.82rem'}}>
@@ -14721,10 +14792,41 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                      style={{...inp, width:48, textAlign:'center', padding:'.28rem .3rem'}} />
               pts local
             </label>
+            {r > 1 && (
+              <label style={{display:'flex', alignItems:'center', gap:'.25rem', cursor:'pointer'}}
+                     title="Ronda por puestos (3.er y 4.º, 5.º-8.º…): no es del cuadro principal y no decide el campeón">
+                <input type="checkbox" checked={!!clD} onChange={e => setDraft(r, 'clasif', e.target.checked ? clasifPorDefecto(r) : null)} />
+                🏅 Clasificación
+              </label>
+            )}
             <button disabled={busy || !pendienteGuardar} onClick={() => guardarRonda(r)}
                     style={{...sBtn, marginLeft:'auto', fontWeight: pendienteGuardar ? 700 : 400, opacity: pendienteGuardar ? 1 : .5}}>Guardar</button>
             {r === rondas.length && <button disabled={busy} style={dBtn} onClick={borrarRonda}>Borrar</button>}
           </div>
+          {clD && (
+            <div style={{display:'flex', alignItems:'center', gap:'.35rem', flexWrap:'wrap', margin:'-.2rem 0 .5rem', fontSize:'.8rem'}}>
+              <span>🏅 Juegan los</span>
+              <select value={clD.toma || 'perdedores'} onChange={e => setDraft(r, 'clasif', { ...clD, toma: e.target.value })} style={{...inp, padding:'.24rem .35rem'}}>
+                <option value="perdedores">perdedores</option>
+                <option value="ganadores">ganadores</option>
+              </select>
+              <span>de</span>
+              <select value={clD.de || ''} onChange={e => setDraft(r, 'clasif', { ...clD, de: parseInt(e.target.value) || 0 })} style={{...inp, padding:'.24rem .35rem'}}>
+                <option value="">—</option>
+                {rondas.slice(0, r - 1).map((x, k) => <option key={k} value={k + 1}>{x.nombre || `Ronda ${k + 1}`}</option>)}
+              </select>
+              <span>· puesto en juego</span>
+              <input type="number" min="3" max="300" value={clD.puesto ?? ''} placeholder="—"
+                     onChange={e => setDraft(r, 'clasif', { ...clD, puesto: e.target.value === '' ? null : e.target.value })}
+                     style={{...inp, width:52, textAlign:'center', padding:'.24rem .3rem'}} />
+              <span style={{color:'var(--texto2)', fontSize:'.74rem', flexBasis:'100%'}}>
+                {parseInt(clD.puesto) >= 3
+                  ? `El ganador queda ${ordinalPuesto(parseInt(clD.puesto))}, el perdedor ${ordinalPuesto(parseInt(clD.puesto) + 1)} (en el palmarés). `
+                  : 'Sin puesto: ronda intermedia (p. ej. semifinales del 5.º al 8.º); sus equipos siguen en otra ronda de clasificación. '}
+                No decide el campeón ni cuenta para el logro "Pasar ronda".
+              </span>
+            </div>
+          )}
 
           {csR.map(c => {
             const ms = partidos.filter(m => m.cruce_id === c.id).sort((a, b) => a.partido_n - b.partido_n);
@@ -14808,7 +14910,11 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
         </div>
       );
     })}
-    <button disabled={busy} style={sBtn} onClick={anadirRonda}>+ Añadir ronda</button>
+    <div style={{display:'flex', gap:'.4rem', flexWrap:'wrap'}}>
+      <button disabled={busy} style={sBtn} onClick={anadirRonda}>+ Añadir ronda</button>
+      {rondas.length > 1 && <button disabled={busy} style={sBtn} title="Por ejemplo, el partido por el 3.er puesto entre los perdedores de semifinales"
+                                    onClick={anadirRondaClasif}>+ Ronda de clasificación 🏅</button>}
+    </div>
   </>);
 }
 
@@ -15380,7 +15486,7 @@ const sugerirTemporada = () => { const y = new Date().getFullYear(); return `${y
 function SelectorPuestoPalmares({ tipo, valor, onChange, max = 40 }) {
   return tipo === 'torneo'
     ? <select value={valor} onChange={e => onChange(Number(e.target.value))} style={{...inpPalmares, width:122}}>
-        {PALMARES_RONDAS.map(([n, t]) => <option key={n} value={n}>{t}</option>)}
+        {puestosTorneo([valor]).map(n => <option key={n} value={n}>{etiquetaPuesto({ tipo: 'torneo' }, n)}</option>)}
       </select>
     : <input type="number" min="1" max={Math.max(max, valor)} value={valor}
              onChange={e => onChange(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{...inpPalmares, width:58}} />;
@@ -15586,7 +15692,7 @@ function EntradaPalmaresAdmin({ e, comp, participantes, onCambio }) {
 
 // Tabla de puntos editable (puesto → puntos).
 function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange }) {
-  const puestos = comp.tipo === 'torneo' ? PALMARES_RONDAS.map(([n]) => n)
+  const puestos = comp.tipo === 'torneo' ? puestosTorneo(Object.keys(tabla))
     : Array.from({ length: Math.max(nPuestos, ...Object.keys(tabla).map(Number), 3) }, (_, i) => i + 1);
   return (
     <div style={{display:'flex', flexWrap:'wrap', gap:'.35rem .6rem'}}>
@@ -15598,9 +15704,13 @@ function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange }) {
                  style={{...inpPalmares, width:56}} />
         </label>
       ))}
-      {comp.tipo !== 'torneo' && (
+      {comp.tipo !== 'torneo' ? (
         <button onClick={() => onChange({ ...tabla, [puestos.length + 1]: 0 })}
                 style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto</button>
+      ) : (
+        <button title="Puesto exacto (de las rondas de clasificación)"
+                onClick={() => onChange({ ...tabla, [Math.max(...puestos.filter(p => p > PUESTO_EXACTO)) + 1]: 0 })}
+                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto exacto</button>
       )}
     </div>
   );
@@ -15808,7 +15918,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
               {abierta === t.id && (
                 <div style={{marginTop:'.5rem'}}>
                   {comps.map(c => {
-                    const es = datos.entradas.filter(e => e.competicion_id === c.id).sort((a, b) => a.puesto - b.puesto || a.id - b.id);
+                    const es = datos.entradas.filter(e => e.competicion_id === c.id).sort((a, b) => rangoPuesto(c, a.puesto) - rangoPuesto(c, b.puesto) || a.id - b.id);
                     const tablaEd = tablaTemp[c.id];
                     return (
                       <div key={c.id} style={{marginBottom:'.8rem'}}>
@@ -16353,11 +16463,14 @@ function calcularPrediccionTorneo({ fases, grupos, gMiembros, partidos, cruces, 
   };
   // Devuelve los ganadores de cada ronda ([[pid…], …]) y anota los cruces reales jugados.
   const simularElim = (E, cuenta) => {
-    const porRonda = [];
-    let prev = null;
+    const porRonda = [], ganadoresR = [], perdedoresR = [];
     for (let r = 1; r <= E.R; r++) {
       const csR = E.csF.filter(c => c.ronda === r).sort((a, b) => a.posicion - b.posicion);
       const parejas = [];   // [L, V, cruce real | null]
+      // Equipos de la ronda: ganadores (o, en clasificación, perdedores) de la ronda de la que sale.
+      const fu = r > 1 ? fuenteRonda(E.f, r) : null;
+      const prev = !fu ? [] : (fu.toma === 'perdedores' ? perdedoresR : ganadoresR)[fu.de - 1] || [];
+      if (r > 1 && prev.filter(Boolean).length < 2) { porRonda.push([]); ganadoresR.push([]); perdedoresR.push([]); continue; }
       if (r === 1) {
         csR.forEach(c => { parejas[c.posicion - 1] = [c.local_id, c.exento ? null : c.visitante_id, c]; });
       } else if (E.f.cuadro === 'fijo') {
@@ -16385,8 +16498,8 @@ function calcularPrediccionTorneo({ fases, grupos, gMiembros, partidos, cruces, 
         return g;
       });
       porRonda.push(ganan.filter(Boolean));
-      prev = ganan;
-      if (ganan.filter(Boolean).length <= 1) break;
+      ganadoresR.push(ganan);
+      perdedoresR.push(parejas.map((p, k) => p && p[0] && p[1] ? (ganan[k] === p[0] ? p[1] : p[0]) : undefined));
     }
     return porRonda;
   };
@@ -16452,8 +16565,9 @@ function calcularPrediccionTorneo({ fases, grupos, gMiembros, partidos, cruces, 
         k[lado]++;
       });
       porRonda.forEach((ganan, i) => ganan.forEach(pid => { o.rondas[i][pid] = (o.rondas[i][pid] || 0) + 1; }));
-      if (E === elimFinal && E.R === porRonda.length && porRonda[E.R - 1].length === 1) {
-        const pid = porRonda[E.R - 1][0];
+      const rF = rondaFinalElim(E.f);
+      if (E === elimFinal && rF && porRonda[rF - 1]?.length === 1) {
+        const pid = porRonda[rF - 1][0];
         campeon[pid] = (campeon[pid] || 0) + 1;
       }
     });
@@ -16545,16 +16659,19 @@ function PrediccionTorneo({ federacion, compId, fases, grupos, gMiembros, partid
           <span style={{width:44, textAlign:'right', fontWeight:700}}>{pct(c, S)}</span>
         </div>
       )) : <p style={{fontSize:'.84rem', color:'var(--texto2)'}}>
-        Todavía no se puede calcular: hace falta que la última fase tenga sus equipos (una eliminatoria con los cruces de la primera ronda, un único grupo, un suizo con todas las rondas emparejadas o un partido suelto).
+        Todavía no se puede calcular: hace falta que la última fase tenga sus equipos (una eliminatoria con los cruces de la primera ronda y sus rondas hasta la final, un único grupo, un suizo con todas las rondas emparejadas o un partido suelto). Si cambiaste las rondas o los cruces, recalcula la predicción.
       </p>}
     </div>
 
     {elims.map(f => {
       const o = pred.fases[f.id];
-      const rondas = (f.rondas || []).map((r, i) => ({ nombre: r.nombre || `Ronda ${i + 1}`, conteo: o.rondas?.[i] || {} }));
+      const rondas = (f.rondas || []).map((r, i) => ({ nombre: r.nombre || `Ronda ${i + 1}`, conteo: o.rondas?.[i] || {}, clasif: !!r.clasif }));
+      const rF = rondaFinalElim(f);
+      // Orden: del cuadro principal (de la final hacia atrás) y después las de clasificación.
+      const ordenR = [...rondas.keys()].filter(i => !rondas[i].clasif).reverse().concat([...rondas.keys()].filter(i => rondas[i].clasif));
       const equipos = [...new Set(rondas.flatMap(r => Object.keys(r.conteo)).concat(
         cruces.filter(c => c.fase_id === f.id && c.ronda === 1).flatMap(c => [c.local_id, c.visitante_id]).filter(Boolean)))];
-      equipos.sort((a, b) => { for (let i = rondas.length - 1; i >= 0; i--) { const d = (rondas[i].conteo[b] || 0) - (rondas[i].conteo[a] || 0); if (d) return d; } return 0; });
+      equipos.sort((a, b) => { for (const i of ordenR) { const d = (rondas[i].conteo[b] || 0) - (rondas[i].conteo[a] || 0); if (d) return d; } return 0; });
       const pendientes = cruces.filter(c => c.fase_id === f.id && o.cruces?.[c.id] && !c.exento && c.local_id && c.visitante_id
                                             && resultadoCruce(c, partidos, f).estado !== 'decidido')
                                .sort((a, b) => a.ronda - b.ronda || a.posicion - b.posicion);
@@ -16590,7 +16707,7 @@ function PrediccionTorneo({ federacion, compId, fases, grupos, gMiembros, partid
               <table style={{fontSize:'.8rem', borderCollapse:'collapse', width:'100%', minWidth: 140 + rondas.length * 70}}>
                 <thead><tr>
                   <th style={{...th, textAlign:'left'}}>Equipo</th>
-                  {rondas.map((r, i) => <th key={i} style={th}>{i === rondas.length - 1 && f.id === fases[fases.length - 1]?.id ? '🏆 ' : ''}{r.nombre}</th>)}
+                  {rondas.map((r, i) => <th key={i} style={th}>{i === rF - 1 && f.id === fases[fases.length - 1]?.id ? '🏆 ' : r.clasif ? '🏅 ' : ''}{r.nombre}</th>)}
                 </tr></thead>
                 <tbody>
                   {equipos.map(pid => (
@@ -18030,6 +18147,16 @@ const PALMARES_ICONO = { fantasy: '⭐', liga: '⚽', torneo: '🏆', quiniela: 
 const PALMARES_RONDAS = [[1, 'Campeón'], [2, 'Subcampeón'], [3, 'Semifinales'], [4, 'Cuartos'], [5, 'Octavos'],
                          [6, 'Dieciseisavos'], [7, 'Fase de grupos'], [8, 'Participante']];
 const PALMARES_RONDA = Object.fromEntries(PALMARES_RONDAS);
+// Puesto exacto en un torneo (3.er puesto, 4.º…, de las rondas de
+// clasificación): código PUESTO_EXACTO + puesto (103 = 3.er puesto), para no
+// chocar con los de ronda alcanzada (3 = Semifinales).
+const PUESTO_EXACTO = 100;
+const PUESTOS_EXACTOS_BASE = [3, 4, 5, 6, 7, 8].map(n => PUESTO_EXACTO + n);
+// Rango para ordenar: el puesto en ligas; en torneos, el exacto o el medio de la ronda (Semifinales ≈ 3.º-4.º).
+const RANGO_RONDA = { 1: 1, 2: 2, 3: 3.5, 4: 6.5, 5: 12.5, 6: 24.5, 7: 1000, 8: 2000 };
+const rangoPuesto = (c, p) => c?.tipo !== 'torneo' ? p : p > PUESTO_EXACTO ? p - PUESTO_EXACTO : (RANGO_RONDA[p] ?? p);
+const puestosTorneo = (extra = []) => [...new Set([...PALMARES_RONDAS.map(([n]) => n), ...PUESTOS_EXACTOS_BASE, ...extra.map(Number).filter(Boolean)])]
+  .sort((a, b) => rangoPuesto({ tipo: 'torneo' }, a) - rangoPuesto({ tipo: 'torneo' }, b));
 const PALMARES_RECORDS = {
   mejor_jornada:         { titulo: 'Mejor jornada fantasy',            unidad: 'pts' },
   mas_puntos_temporada:  { titulo: 'Más puntos fantasy en una temporada', unidad: 'pts' },
@@ -18054,23 +18181,30 @@ const errorPalmares = e => {
 const normPalmares = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 // Clave de la tabla de puntos general de una competición (federaciones.palmares_puntos).
 const clavePalmares = c => (c.tipo === 'fantasy' || c.tipo === 'quiniela') ? c.tipo : `${c.tipo}:${normPalmares(c.nombre)}`;
-const etiquetaPuesto = (c, puesto) => c.tipo === 'torneo' ? (PALMARES_RONDA[puesto] || `Ronda ${puesto}`) : `${puesto}º`;
+const etiquetaPuesto = (c, puesto) => c.tipo !== 'torneo' ? `${puesto}º`
+  : puesto > PUESTO_EXACTO ? `${ordinalPuesto(puesto - PUESTO_EXACTO)} puesto` : (PALMARES_RONDA[puesto] || `Ronda ${puesto}`);
 const tablaPuntosDe = (c, federacion) => c.puntos || federacion?.palmares_puntos?.[clavePalmares(c)] || {};
 const puntosEntrada = (e, c, federacion) =>
   e.puntos_manual != null ? Number(e.puntos_manual) : Number(tablaPuntosDe(c, federacion)[e.puesto] || 0);
 const ordenTemporadas = (a, b) => b.nombre.localeCompare(a.nombre, 'es', { numeric: true });
-const medallaPuesto = p => ({ 1: '🥇', 2: '🥈', 3: '🥉' })[p] || '';
+const medallaPuesto = (p, c) => ({ 1: '🥇', 2: '🥈', 3: '🥉' })[c?.tipo === 'torneo' && p > PUESTO_EXACTO ? p - PUESTO_EXACTO : p] || '';
+// ¿Tercer puesto (podio)? En torneos, solo el 3.er puesto exacto (no "Semifinales").
+const esTercero = e => e.comp.tipo === 'torneo' ? e.puesto === PUESTO_EXACTO + 3 : e.puesto === 3;
 const fmtNumPalmares = x => Number(x).toLocaleString('es-ES', { maximumFractionDigits: 1 });
 
 // Ronda propuesta según el orden de una lista pegada (campeón, subcampeón, semis…).
 const rondaPorOrden = n => n === 1 ? 1 : n === 2 ? 2 : n <= 4 ? 3 : n <= 8 ? 4 : n <= 16 ? 5 : 8;
 const RONDAS_ALIAS = { campeon: 1, ganador: 1, subcampeon: 2, finalista: 2, final: 2, semifinal: 3, semifinales: 3, semis: 3,
-                       cuartos: 4, octavos: 5, dieciseisavos: 6, grupos: 7, 'fase de grupos': 7, participante: 8 };
+                       cuartos: 4, octavos: 5, dieciseisavos: 6, grupos: 7, 'fase de grupos': 7, participante: 8,
+                       tercero: PUESTO_EXACTO + 3, 'tercer puesto': PUESTO_EXACTO + 3, 'cuarto puesto': PUESTO_EXACTO + 4 };
 function rondaDeTexto(t) {
   if (!t) return null;
+  const k = normPalmares(t);
+  // Puesto exacto: "3º", "3.er puesto", "4.º puesto", "puesto 5"…
+  const ex = k.match(/^(\d+)\s*\.?\s*(?:º|o|er|ª)\s*(?:puesto)?$|^puesto\s*(\d+)$|^(\d+)\s*puesto$/);
+  if (ex) { const p = parseInt(ex[1] || ex[2] || ex[3], 10); if (p === 1 || p === 2) return p; if (p >= 3 && p <= 300) return PUESTO_EXACTO + p; }
   const n = parseInt(t, 10);
   if (n >= 1 && n <= 8) return n;
-  const k = normPalmares(t);
   if (RONDAS_ALIAS[k]) return RONDAS_ALIAS[k];
   const alias = k.length >= 4 && Object.keys(RONDAS_ALIAS).find(a => a.startsWith(k));
   return alias ? RONDAS_ALIAS[alias] : null;
@@ -18199,13 +18333,27 @@ function rondasTorneo(fases, grupos, gMiembros, partidos, cruces = []) {
     }
     if (f.tipo === 'eliminatoria') {
       const cs = cruces.filter(c => c.fase_id === f.id);
-      const nR = Math.max(0, ...cs.map(c => c.ronda));
+      // Cuadro principal: sin las rondas de clasificación (3.er puesto…).
+      const nF = rondaFinalElim(f);
+      const nR = Math.max(0, ...cs.filter(c => !clasifRonda(f, c.ronda)).map(c => c.ronda));
       if (i === 0) {
         const final = cs.filter(c => c.ronda === nR);
-        if (nR && nR === (f.rondas || []).length && final.length === 1 && final[0].ganador_id) asignar(final[0].ganador_id, 1);
+        if (nR && nR === nF && final.length === 1 && final[0].ganador_id) asignar(final[0].ganador_id, 1);
         else dudoso = true;
+        // Rondas de clasificación con puesto: el ganador se lo lleva; el perdedor, el siguiente.
+        (f.rondas || []).forEach((ro, k) => {
+          const p = parseInt(ro?.clasif?.puesto);
+          if (!(p >= 3)) return;
+          cs.filter(c => c.ronda === k + 1).forEach(c => {
+            if (c.exento) { asignar(c.local_id, PUESTO_EXACTO + p); return; }
+            if (!c.ganador_id) { if (c.local_id || c.visitante_id) dudoso = true; return; }
+            asignar(c.ganador_id, PUESTO_EXACTO + p);
+            asignar(perdedorCruce(c, c.ganador_id), PUESTO_EXACTO + p + 1);
+          });
+        });
       }
       for (let r = nR; r >= 1; r--) {
+        if (clasifRonda(f, r)) continue;
         const csR = cs.filter(c => c.ronda === r);
         const puesto = puestoPorCruces(crucesEnRonda(cs, r));
         csR.forEach(c => {
@@ -18368,7 +18516,7 @@ async function calcularPalmaresTemporada(federacion, participantes) {
       if (!pids.length) return;
       competiciones.push({ tipo: 'torneo', nombre: co.nombre.slice(0, 60), participantes: pids.length,
         aviso: dudoso ? 'No se pudo deducir del todo quién llegó a cada ronda: revísalo.' : null,
-        entradas: pids.sort((a, b) => res[a] - res[b] || nom(a).localeCompare(nom(b), 'es')).map(pid => entrada(res[pid], pid)) });
+        entradas: pids.sort((a, b) => rangoPuesto({ tipo: 'torneo' }, res[a]) - rangoPuesto({ tipo: 'torneo' }, res[b]) || nom(a).localeCompare(nom(b), 'es')).map(pid => entrada(res[pid], pid)) });
     });
   }
 
@@ -18409,7 +18557,7 @@ function FilaPalmares({ e, comp, miParticipanteId }) {
     <div style={{display:'flex', alignItems:'baseline', gap:'.5rem', padding:'.22rem 0', fontSize:'.85rem',
                  borderTop:'1px solid var(--gris)', fontWeight: mia ? 700 : 400}}>
       <span style={{minWidth: comp.tipo === 'torneo' ? 108 : 42, color:'var(--texto2)', whiteSpace:'nowrap'}}>
-        {medallaPuesto(e.puesto)} {etiquetaPuesto(comp, e.puesto)}
+        {medallaPuesto(e.puesto, comp)} {etiquetaPuesto(comp, e.puesto)}
       </span>
       <span style={{flex:1, minWidth:0, overflowWrap:'anywhere', fontWeight: e.puesto === 1 ? 700 : undefined}}>
         {e.equipo}
@@ -18442,7 +18590,7 @@ function CabeceraPlegable({ abierta, onToggle, children, grande }) {
 // Una competición de una temporada: plegada muestra el campeón; desplegada, la clasificación completa.
 function CompeticionPalmares({ comp, entradas, miParticipanteId }) {
   const [abierta, setAbierta] = useState(false);
-  const orden = [...entradas].sort((a, b) => a.puesto - b.puesto || a.equipo.localeCompare(b.equipo, 'es'));
+  const orden = [...entradas].sort((a, b) => rangoPuesto(comp, a.puesto) - rangoPuesto(comp, b.puesto) || a.equipo.localeCompare(b.equipo, 'es'));
   const campeones = orden.filter(e => e.puesto === 1).map(e => e.equipo).join(' y ');
   const gris = {fontWeight:400, fontSize:'.75rem', color:'var(--texto2)'};
   return (
@@ -18620,7 +18768,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
                           {eq.entradas.map(e => (
                             <div key={e.id} style={{display:'flex', gap:'.5rem', fontSize:'.8rem', padding:'.12rem 0'}}>
                               <span style={{color:'var(--texto2)', minWidth:58}}>{e.temporada.nombre}</span>
-                              <span style={{flex:1, minWidth:0}}>{PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} · {medallaPuesto(e.puesto)} {etiquetaPuesto(e.comp, e.puesto)}</span>
+                              <span style={{flex:1, minWidth:0}}>{PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} · {medallaPuesto(e.puesto, e.comp)} {etiquetaPuesto(e.comp, e.puesto)}</span>
                               <span style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtNumPalmares(e.pts)} pts{e.puntos_manual != null ? ' ✎' : ''}</span>
                             </div>
                           ))}
@@ -18660,7 +18808,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
 // Títulos de un equipo como chips (vitrina general y ficha del equipo).
 function VitrinaTitulos({ eq, destacado, sinNombre }) {
   const titulos = eq.entradas.filter(e => e.puesto === 1);
-  const podios = { 2: eq.entradas.filter(e => e.puesto === 2).length, 3: eq.entradas.filter(e => e.puesto === 3 && e.comp.tipo !== 'torneo').length };
+  const podios = { 2: eq.entradas.filter(e => e.puesto === 2).length, 3: eq.entradas.filter(esTercero).length };
   return (
     <div style={{padding:'.5rem 0', borderTop:'1px solid var(--gris)'}}>
       <div style={{fontWeight:700, fontSize:'.92rem', marginBottom:'.3rem', color: destacado ? 'var(--verde)' : undefined}}>
@@ -18688,7 +18836,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
   const i = resumen.findIndex(eq => eq.clave === equipoId);
   if (i < 0) return null;
   const eq = resumen[i];
-  const mejores = eq.entradas.filter(e => e.puesto !== 1 && (e.comp.tipo === 'torneo' ? e.puesto <= 3 : e.puesto <= 3));
+  const mejores = eq.entradas.filter(e => e.puesto !== 1 && (e.puesto <= 3 || esTercero(e)));
   return (
     <div className="card">
       <h2 style={{marginBottom:'.4rem'}}>🏛️ Palmarés</h2>
@@ -18699,7 +18847,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
       {eq.titulos > 0 && <VitrinaTitulos eq={eq} sinNombre />}
       {mejores.length > 0 && (
         <div style={{fontSize:'.8rem', color:'var(--texto2)', marginTop:'.4rem'}}>
-          Podios: {mejores.map(e => `${medallaPuesto(e.puesto) || '🏅'} ${e.comp.nombre} ${e.temporada.nombre}${e.comp.tipo === 'torneo' ? ` (${etiquetaPuesto(e.comp, e.puesto)})` : ''}`).join(' · ')}
+          Podios: {mejores.map(e => `${medallaPuesto(e.puesto, e.comp) || '🏅'} ${e.comp.nombre} ${e.temporada.nombre}${e.comp.tipo === 'torneo' ? ` (${etiquetaPuesto(e.comp, e.puesto)})` : ''}`).join(' · ')}
         </div>
       )}
     </div>
@@ -21177,13 +21325,13 @@ const LOGROS_CATALOGO = {
   },
   torneo_remontada: {
     nombre: 'Remontada', icono: '🔄',
-    descripcion: 'Eliminatorias a ida y vuelta superadas después de perder el partido de ida (no cuenta si el admin decide quién pasa).',
+    descripcion: 'Eliminatorias a ida y vuelta superadas después de perder el partido de ida (no cuenta si el admin decide quién pasa ni en las rondas de clasificación).',
     tiers: [1, 2, 3],
     desc: t => `${t} remontada${t == 1 ? '' : 's'} en una eliminatoria`,
   },
   torneo_ronda: {
     nombre: 'Pasar ronda', icono: '🎟️',
-    descripcion: 'Superar un cruce de una eliminatoria de torneo (estar exento no cuenta).',
+    descripcion: 'Superar un cruce de una eliminatoria de torneo (estar exento no cuenta, ni ganar en una ronda de clasificación como la del 3.er puesto).',
     tiers: [1],
     desc: () => 'Superó una ronda de un torneo',
   },
@@ -21817,6 +21965,7 @@ function metricasLogrosTorneo({ comps = [], fases = [], grupos = [], gruposPart 
     const f = faseDe[c.fase_id];
     const res = resultadoCruce(c, ps, f);
     if (res.estado !== 'decidido' || res.via === 'exento' || !res.ganador) return;
+    if (clasifRonda(f, c.ronda)) return;   // las rondas de clasificación no son "pasar ronda"
     const ms = ps.filter(m => m.cruce_id === c.id);
     const j = Math.max(0, ...ms.map(m => m.jornada_fantasy || 0)) || null;
     ev(res.ganador, 'torneo_ronda', j);
@@ -21841,7 +21990,7 @@ function metricasLogrosTorneo({ comps = [], fases = [], grupos = [], gruposPart 
     const finalistas = new Set();
     if (ultima.tipo === 'eliminatoria') {
       const csF = csC.filter(c => c.fase_id === ultima.id);
-      const nR = (ultima.rondas || []).length;
+      const nR = rondaFinalElim(ultima);
       const final = csF.filter(c => c.ronda === nR);
       if (nR && final.length === 1 && final[0].local_id && final[0].visitante_id) {
         const msF = psC.filter(m => m.cruce_id === final[0].id);

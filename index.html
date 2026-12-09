@@ -14212,7 +14212,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
         <AdminEliminatoria federacion={federacion} fase={faseAct} compNombre={compAct?.nombre || 'Competición'}
           participantes={participantes} nomMap={nomMap} partidos={partidos} setPartidos={setPartidos}
           cruces={cruces} setCruces={setCruces} setFases={setFases} busy={busy} setBusy={setBusy} flash={flash}
-          actorNombre={actorNombre} calcularPartido={calcularSuelto} penaltisManual={penaltisManual} fasesComp={fases} calcularTodos={calcularTodos}
+          actorNombre={actorNombre} calcularPartido={calcularSuelto} penaltisManual={penaltisManual} fasesComp={fases} calcularTodos={calcularTodos} comps={comps}
           copiarResultadosJornada={copiarResultadosJornada} copiadoJ={copiadoJ} estilos={{ sBtn, dBtn, inp }} />
       )}
 
@@ -14235,7 +14235,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
 // y, en cuadro fijo, se coloca en la ronda siguiente.
 function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap, partidos, setPartidos, cruces, setCruces,
                              setFases, busy, setBusy, flash, actorNombre, calcularPartido, penaltisManual,
-                             copiarResultadosJornada, copiadoJ, estilos, fasesComp = [], calcularTodos }) {
+                             copiarResultadosJornada, copiadoJ, estilos, fasesComp = [], calcularTodos, comps = [] }) {
   const { sBtn, dBtn, inp } = estilos;
   const faseProp = fase; // las funciones que reciben otra versión de la fase la llaman `fase`
   const fedId = federacion?.id;
@@ -14510,12 +14510,9 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     : { ...s, sel: [...s.sel, id], preview: null });
   const togExento = id => setSorteo(s => ({ ...s, exentos: s.exentos.includes(id) ? s.exentos.filter(x => x !== id) : [...s.exentos, id], preview: null }));
 
-  // Clasificación de cada grupo de una fase de grupos (hasta 3 consultas, solo al pulsar).
-  const cargarClasificados = async () => {
-    const fg = fasesGrupos.find(f => String(f.id) === String(sorteo.faseG));
-    const n = Math.max(1, parseInt(sorteo.n) || 1);
-    if (!fg) { flash('Error: elige la fase de grupos'); return; }
-    setBusy(true);
+  // Clasificación de cada grupo de una fase de grupos (hasta 3 consultas, solo al pulsar):
+  // { grupos: [{ nombre, pids (en orden) }], sinTerminar } o { error }.
+  const leerGruposFase = async fg => {
     const { data: gs, error: e1 } = await sb.from('grupos_competicion').select('id, nombre').eq('fase_id', fg.id).order('nombre');
     const gids = (gs || []).map(g => g.id);
     const [{ data: gps, error: e2 }, { data: ms, error: e3 }] = gids.length ? await Promise.all([
@@ -14523,26 +14520,88 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       fg.modo === 'puntos' ? Promise.resolve({ data: [] })
         : sb.from('partidos_competicion').select('grupo_id, participante_local_id, participante_visitante_id, goles_local, goles_visitante').eq('fase_id', fg.id),
     ]) : [{ data: [] }, { data: [] }];
-    setBusy(false);
     const err = e1 || e2 || e3;
-    if (err) { flash('Error: ' + err.message); return; }
-    if (!gids.length) { flash('Error: esa fase no tiene grupos'); return; }
+    if (err) return { error: 'Error: ' + err.message };
+    if (!gids.length) return { error: 'Error: esa fase no tiene grupos' };
     const grupos = (gs || []).map(g => {
       const miembros = (gps || []).filter(x => x.grupo_id === g.id).map(x => x.participante_id);
       const filas = fg.modo === 'puntos'
         ? clasificacionGrupoPuntos(miembros, fg.jornadas || [], fg.puntos)
         : calcularStandingsGrupo((ms || []).filter(m => m.grupo_id === g.id), miembros);
-      return { nombre: g.nombre, ids: filas.slice(0, n).map(f => f.pid) };
+      return { nombre: g.nombre, pids: filas.map(f => f.pid) };
     });
     const sinTerminar = fg.modo === 'puntos'
       ? !(fg.jornadas || []).length || (fg.jornadas || []).some(j => !Object.values(fg.puntos || {}).some(pp => pp?.[j] != null))
       : (ms || []).some(m => m.goles_local == null || m.goles_visitante == null);
+    return { grupos, sinTerminar };
+  };
+  const cargarClasificados = async () => {
+    const fg = fasesGrupos.find(f => String(f.id) === String(sorteo.faseG));
+    const n = Math.max(1, parseInt(sorteo.n) || 1);
+    if (!fg) { flash('Error: elige la fase de grupos'); return; }
+    setBusy(true);
+    const lg = await leerGruposFase(fg);
+    setBusy(false);
+    if (lg.error) { flash(lg.error); return; }
+    const grupos = lg.grupos.map(g => ({ nombre: g.nombre, ids: g.pids.slice(0, n) }));
+    const sinTerminar = lg.sinTerminar;
     const patron = crucesPorPatron(grupos, n);
     setSorteo(s => ({ ...s, sel: grupos.flatMap(g => g.ids), exentos: [], grupos, n, preview: patron, patron: !!patron,
       aviso: [sinTerminar ? `${fg.nombre} no ha terminado: la clasificación aún puede cambiar.` : '',
               patron ? `Cruces según la clasificación (patrón ${n === 1 ? '1.º A – 1.º B' : '1.º A – 2.º B, en mitades distintas del cuadro'}). También puedes sortearlos al azar.`
                      : `Sin patrón para ${grupos.length} grupos y ${n} clasificados por grupo: sortéalos al azar o edita los cruces después.`].filter(Boolean).join(' ') }));
   };
+  // Eliminados de una competición o fase (de este u otro torneo; p. ej. para
+  // un torneo de consolación): perdedores de una ronda de una eliminatoria o,
+  // en una fase de grupos, los equipos de cada grupo a partir de un puesto.
+  // Se añaden a los equipos ya elegidos. Consultas solo al elegir y al pulsar.
+  const [origen, setOrigen] = useState({ comp: '', fases: [], fase: '', ronda: 1, desde: 3 });
+  const elegirCompOrigen = async cid => {
+    setOrigen(o => ({ ...o, comp: cid, fases: [], fase: '' }));
+    if (!cid) return;
+    let fs = String(cid) === String(fase.competicion_id) ? fasesComp : null;
+    if (!fs) {
+      const { data, error } = await sb.from('fases_competicion').select('*').eq('competicion_id', cid).order('orden');
+      if (error) { flash('Error: ' + error.message); return; }
+      fs = data || [];
+    }
+    fs = fs.filter(f => f.tipo === 'eliminatoria' || f.tipo === 'grupos');
+    setOrigen(o => o.comp === cid ? { ...o, fases: fs, fase: fs.length === 1 ? String(fs[0].id) : '', ronda: 1 } : o);
+    if (!fs.length) flash('Error: esa competición no tiene fases eliminatorias ni de grupos');
+  };
+  const cargarEliminados = async () => {
+    const fo = origen.fases.find(f => String(f.id) === String(origen.fase));
+    if (!fo) { flash('Error: elige la fase'); return; }
+    setBusy(true);
+    let ids = [], aviso = '';
+    if (fo.tipo === 'eliminatoria') {
+      const r = parseInt(origen.ronda) || 1;
+      const [{ data: cs, error: e1 }, { data: ps, error: e2 }] = await Promise.all([
+        sb.from('cruces_competicion').select('*').eq('fase_id', fo.id).eq('ronda', r),
+        sb.from('partidos_competicion').select('*').eq('fase_id', fo.id).eq('ronda', r).not('cruce_id', 'is', null),
+      ]);
+      setBusy(false);
+      if (e1 || e2) { flash('Error: ' + (e1 || e2).message); return; }
+      const csR = [...(cs || [])].sort((a, b) => a.posicion - b.posicion);
+      const ganadores = csR.map(c => resultadoCruce(c, ps || [], fo).ganador);
+      ids = csR.map((c, k) => perdedorCruce(c, ganadores[k])).filter(Boolean);
+      const sinDecidir = csR.filter((c, k) => !c.exento && c.local_id && c.visitante_id && !ganadores[k]).length;
+      const nomR = rondaElim(fo, r)?.nombre || `Ronda ${r}`;
+      aviso = !csR.length ? `${nomR} no tiene cruces.`
+        : `Perdedores de ${nomR}: ${ids.length}.${sinDecidir ? ` ${sinDecidir} cruce${sinDecidir === 1 ? '' : 's'} aún sin decidir: sus equipos no se han cargado.` : ''}`;
+    } else {
+      const desde = Math.max(2, parseInt(origen.desde) || 2);
+      const lg = await leerGruposFase(fo);
+      setBusy(false);
+      if (lg.error) { flash(lg.error); return; }
+      ids = lg.grupos.flatMap(g => g.pids.slice(desde - 1));
+      aviso = `Del ${desde}.º en adelante de cada grupo de ${fo.nombre}: ${ids.length}.${lg.sinTerminar ? ' La fase no ha terminado: la clasificación aún puede cambiar.' : ''}`;
+    }
+    const nuevos = ids.filter(id => !sorteo.sel.includes(id)).length;
+    setSorteo(s => ({ ...s, sel: [...new Set([...s.sel, ...ids])], preview: null, patron: false,
+                      aviso: `${aviso} Añadidos ${nuevos} a la selección.` }));
+  };
+
   // Grupo y puesto de cada clasificado cargado (para las condiciones del sorteo).
   const infoClasificados = s => {
     const info = {};
@@ -14633,6 +14692,39 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
             <button disabled={busy} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarClasificados}>Cargar</button>
           </div>
         )}
+        {(() => {
+          const fo = origen.fases.find(f => String(f.id) === String(origen.fase));
+          const sel = {...inp, padding:'.22rem .35rem', maxWidth:180};
+          return (
+            <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.45rem'}}
+                 title="Se añaden a los equipos ya elegidos (puedes cargar de varios sitios)">
+              <span>Eliminados de</span>
+              <select value={origen.comp} onChange={e => elegirCompOrigen(e.target.value)} style={sel}>
+                <option value="">— competición —</option>
+                {comps.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+              </select>
+              {origen.fases.length > 0 && (
+                <select value={origen.fase} onChange={e => setOrigen(o => ({ ...o, fase: e.target.value, ronda: 1 }))} style={sel}>
+                  <option value="">— fase —</option>
+                  {origen.fases.map(f => <option key={f.id} value={f.id}>{f.nombre}</option>)}
+                </select>
+              )}
+              {fo?.tipo === 'eliminatoria' && <>
+                <span>: perdedores de</span>
+                <select value={origen.ronda} onChange={e => setOrigen(o => ({ ...o, ronda: e.target.value }))} style={sel}>
+                  {(fo.rondas || []).map((x, k) => <option key={k} value={k + 1}>{x.nombre || `Ronda ${k + 1}`}</option>)}
+                </select>
+              </>}
+              {fo?.tipo === 'grupos' && <>
+                <span>: del</span>
+                <input type="number" min="2" max="20" value={origen.desde} onChange={e => setOrigen(o => ({ ...o, desde: e.target.value }))}
+                       style={{...inp, width:48, textAlign:'center', padding:'.22rem .3rem'}} />
+                <span>.º en adelante de cada grupo</span>
+              </>}
+              <button disabled={busy || !fo} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarEliminados}>Cargar</button>
+            </div>
+          );
+        })()}
         <div style={{display:'flex', flexWrap:'wrap', gap:'.3rem', marginBottom:'.45rem'}}>
           {ordenados.map(p => {
             const on = s.sel.includes(p.id), ex = s.exentos.includes(p.id);

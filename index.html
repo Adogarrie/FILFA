@@ -13321,8 +13321,11 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   }, [faseSel]);
 
   const loadComps = async () => {
-    const { data } = await sb.from('competiciones').select('id,nombre,created_at')
+    // (sin supabase_torneo_consolacion.sql, sin la columna consolacion)
+    let { data, error } = await sb.from('competiciones').select('id,nombre,created_at,consolacion')
       .eq('federacion_id', fedId).order('created_at');
+    if (error && /consolacion/.test(error.message || ''))
+      ({ data } = await sb.from('competiciones').select('id,nombre,created_at').eq('federacion_id', fedId).order('created_at'));
     setComps(data || []);
   };
   const loadFases = async cid => {
@@ -13365,6 +13368,14 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
       setComps(p => [...p, data]); setNewCompName(''); setShowNewComp(false);
     } else flash('Error: ' + error.message);
     setBusy(false);
+  };
+  const toggleConsolacion = async () => {
+    const v = !compAct?.consolacion;
+    if (v && !confirm('Torneo de consolación: no dará los logros "Pasar ronda", "Remontada", "Campeón" ni "Finalista" (las victorias y las tandas de penaltis sí cuentan). Los logros ya conseguidos no se quitan. ¿Continuar?')) return;
+    const { error } = await sb.from('competiciones').update({ consolacion: v }).eq('id', compSel);
+    if (error) { flash('Error: ' + (/consolacion/.test(error.message) ? 'falta ejecutar supabase_torneo_consolacion.sql en Supabase.' : error.message)); return; }
+    setComps(p => p.map(c => c.id === compSel ? { ...c, consolacion: v } : c));
+    flash(v ? 'Marcado como torneo de consolación' : 'Ya no es torneo de consolación');
   };
   const borrarComp = async id => {
     if (!confirm('¿Borrar competición y todo su contenido?')) return;
@@ -13849,7 +13860,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
         {comps.length===0 && <p style={{color:'var(--texto2)', marginBottom:'1rem'}}>Sin competiciones.</p>}
         {comps.map(c => (
           <div key={c.id} style={rowB}>
-            <span style={{flex:1, fontWeight:600}}>{c.nombre}</span>
+            <span style={{flex:1, fontWeight:600}}>{c.nombre}{c.consolacion && <span style={{fontWeight:400, fontSize:'.78rem', color:'var(--texto2)'}}> · 🩹 Consolación</span>}</span>
             <button style={sBtn} onClick={() => setCompSel(c.id)}>Gestionar</button>
             <button style={dBtn} onClick={() => borrarComp(c.id)}>Borrar</button>
           </div>
@@ -13869,6 +13880,12 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
 
       {/* Lista de fases */}
       {compSel && !faseSel && (<>
+        <label style={{display:'flex', alignItems:'center', gap:'.4rem', fontSize:'.84rem', marginBottom:'.75rem', cursor:'pointer', flexWrap:'wrap'}}
+               title="Por ejemplo, un torneo para los eliminados de otro">
+          <input type="checkbox" checked={!!compAct?.consolacion} disabled={busy} onChange={toggleConsolacion} />
+          🩹 Torneo de consolación
+          <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>(sin logros de Pasar ronda, Remontada, Campeón ni Finalista)</span>
+        </label>
         {fases.length===0 && <p style={{color:'var(--texto2)', marginBottom:'1rem'}}>Sin fases. Añade una.</p>}
         {fases.map(f => (
           <div key={f.id} style={rowB}>
@@ -21301,13 +21318,13 @@ const LOGROS_CATALOGO = {
   // ── Logros de torneo (torneos de esta temporada; ver metricasLogrosTorneo) ──
   torneo_campeon: {
     nombre: 'Campeón', icono: '🏆',
-    descripcion: 'Ganar un torneo de esta temporada.',
+    descripcion: 'Ganar un torneo de esta temporada (no cuentan los de consolación).',
     tiers: [1],
     desc: () => 'Campeón de un torneo',
   },
   torneo_finalista: {
     nombre: 'Finalista', icono: '🥈',
-    descripcion: 'Jugar la final de un torneo de esta temporada (o acabarlo 1.º o 2.º si no se decide con una final).',
+    descripcion: 'Jugar la final de un torneo de esta temporada (o acabarlo 1.º o 2.º si no se decide con una final). No cuentan los de consolación.',
     tiers: [1],
     desc: () => 'Finalista de un torneo',
   },
@@ -21325,13 +21342,13 @@ const LOGROS_CATALOGO = {
   },
   torneo_remontada: {
     nombre: 'Remontada', icono: '🔄',
-    descripcion: 'Eliminatorias a ida y vuelta superadas después de perder el partido de ida (no cuenta si el admin decide quién pasa ni en las rondas de clasificación).',
+    descripcion: 'Eliminatorias a ida y vuelta superadas después de perder el partido de ida (no cuenta si el admin decide quién pasa, en las rondas de clasificación ni en los torneos de consolación).',
     tiers: [1, 2, 3],
     desc: t => `${t} remontada${t == 1 ? '' : 's'} en una eliminatoria`,
   },
   torneo_ronda: {
     nombre: 'Pasar ronda', icono: '🎟️',
-    descripcion: 'Superar un cruce de una eliminatoria de torneo (estar exento no cuenta, ni ganar en una ronda de clasificación como la del 3.er puesto).',
+    descripcion: 'Superar un cruce de una eliminatoria de torneo (estar exento no cuenta, ni ganar en una ronda de clasificación como la del 3.er puesto o en un torneo de consolación).',
     tiers: [1],
     desc: () => 'Superó una ronda de un torneo',
   },
@@ -21948,6 +21965,8 @@ function metricasLogrosTorneo({ comps = [], fases = [], grupos = [], gruposPart 
   const faseDe = Object.fromEntries(fasesOk.map(f => [f.id, f]));
   const ps = partidos.filter(m => faseDe[m.fase_id]);
   const cs = cruces.filter(c => faseDe[c.fase_id]);
+  // Torneos de consolación: sin Pasar ronda, Remontada, Campeón ni Finalista.
+  const consolacion = new Set(comps.filter(c => c.consolacion && compsOk.has(c.id)).map(c => c.id));
   const eventos = [];   // { pid, cat, jornada }
   const ev = (pid, cat, jornada) => { if (pid) eventos.push({ pid, cat, jornada: jornada ?? null }); };
 
@@ -21965,7 +21984,7 @@ function metricasLogrosTorneo({ comps = [], fases = [], grupos = [], gruposPart 
     const f = faseDe[c.fase_id];
     const res = resultadoCruce(c, ps, f);
     if (res.estado !== 'decidido' || res.via === 'exento' || !res.ganador) return;
-    if (clasifRonda(f, c.ronda)) return;   // las rondas de clasificación no son "pasar ronda"
+    if (clasifRonda(f, c.ronda) || consolacion.has(f.competicion_id)) return;   // ni las rondas de clasificación ni la consolación
     const ms = ps.filter(m => m.cruce_id === c.id);
     const j = Math.max(0, ...ms.map(m => m.jornada_fantasy || 0)) || null;
     ev(res.ganador, 'torneo_ronda', j);
@@ -21979,6 +21998,7 @@ function metricasLogrosTorneo({ comps = [], fases = [], grupos = [], gruposPart 
   const gm = {};
   gruposPart.forEach(r => { (gm[r.grupo_id] = gm[r.grupo_id] || []).push(r.participante_id); });
   [...compsOk].forEach(cid => {
+    if (consolacion.has(cid)) return;
     const fs = fasesOk.filter(f => f.competicion_id === cid);
     if (!fs.length) return;
     const ids = new Set(fs.map(f => f.id));
@@ -22046,7 +22066,9 @@ async function recalcularLogrosFederacion(federacion, participantes) {
       sb.from('h2h_jornada_config').select('jornada_h2h, division_id, jornada_fantasy')
         .eq('federacion_id', federacion.id),
       // Torneos (logros de torneo).
-      sb.from('competiciones').select('id, created_at').eq('federacion_id', federacion.id),
+      sb.from('competiciones').select('id, created_at, consolacion').eq('federacion_id', federacion.id)
+        .then(r => r.error && /consolacion/.test(r.error.message || '')
+          ? sb.from('competiciones').select('id, created_at').eq('federacion_id', federacion.id) : r),
       sb.from('fases_competicion').select('*').eq('federacion_id', federacion.id),
       sb.from('grupos_competicion').select('id, fase_id').eq('federacion_id', federacion.id),
       obtenerTodasLasFilas(() => sb.from('grupos_participantes').select('grupo_id, participante_id')

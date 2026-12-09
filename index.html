@@ -3936,14 +3936,8 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
     // puntos (ver AdminPtsJugadores.guardar), para que el desglose muestre
     // los mismos jugadores que realmente puntuaron esa jornada.
     if (alis.length === 0) {
-      const { data: ref } = await sb.from('alineaciones')
-        .select('jornada').eq('participante_id', pid)
-        .lt('jornada', jornada).order('jornada', { ascending: false }).limit(1);
-      if (ref?.length) {
-        const { data: prev } = await sb.from('alineaciones')
-          .select('jugador_id, es_titular').eq('participante_id', pid).eq('jornada', ref[0].jornada);
-        if (prev?.length) { alis = prev; heredaDe = ref[0].jornada; }
-      }
+      const h = (await cargarAlineacionesHeredadas([pid], jornada)).porEquipo[pid];
+      if (h?.filas.length) { alis = h.filas; heredaDe = h.jornada; }
     }
     const ptsMap = Object.fromEntries((pts || []).map(r => [r.jugador_id, Number(r.pts)]));
     setDetalle(d => ({ ...d, [key]: { alis, ptsMap, subs: subs || [], heredaDe } }));
@@ -5624,19 +5618,15 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       // Equipos sin alineación explícita → heredar de la jornada guardada más reciente
       const partsSinAli = partIds.filter(pid => !alisAllByPart[pid]);
       if (partsSinAli.length > 0) {
-        await Promise.all(partsSinAli.map(async pid => {
-          const { data: ref } = await sb.from('alineaciones')
-            .select('jornada').eq('participante_id', pid)
-            .lt('jornada', jornada).order('jornada', { ascending: false }).limit(1);
-          if (ref?.length) {
-            const { data: prev } = await sb.from('alineaciones')
-              .select('jugador_id, es_titular').eq('participante_id', pid).eq('jornada', ref[0].jornada);
-            if (prev?.length) {
-              alisAllByPart[pid] = prev.map(a => a.jugador_id);
-              alisTitByPart[pid] = prev.filter(a => a.es_titular).map(a => a.jugador_id);
-            }
-          }
-        }));
+        const { porEquipo, error: errHer } = await cargarAlineacionesHeredadas(partsSinAli, jornada);
+        if (errHer) {
+          alert('Puntos de jugadores guardados, pero no se han podido leer las alineaciones heredadas y los totales de equipo no se han actualizado. Vuelve a guardar.\n' + errHer.message);
+          setGuardando(false); return;
+        }
+        Object.entries(porEquipo).forEach(([pid, { filas }]) => {
+          alisAllByPart[pid] = filas.map(a => a.jugador_id);
+          alisTitByPart[pid] = filas.filter(a => a.es_titular).map(a => a.jugador_id);
+        });
       }
 
       const subsPorPart = {};
@@ -5757,17 +5747,9 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
     // Equipos sin alineación explícita → heredar de la jornada guardada más reciente
     const partsSinAliSnap = partIds.filter(pid => !alisByPart[pid]);
     if (partsSinAliSnap.length > 0) {
-      await Promise.all(partsSinAliSnap.map(async pid => {
-        const { data: ref } = await sb.from('alineaciones')
-          .select('jornada').eq('participante_id', pid)
-          .lt('jornada', jornada).order('jornada', { ascending: false }).limit(1);
-        if (ref?.length) {
-          const { data: prev } = await sb.from('alineaciones')
-            .select('participante_id, jugador_id, es_titular, orden_suplente, posicion_usada, orden_penalti')
-            .eq('participante_id', pid).eq('jornada', ref[0].jornada);
-          if (prev?.length) alisByPart[pid] = prev;
-        }
-      }));
+      const { porEquipo, error: errHer } = await cargarAlineacionesHeredadas(partsSinAliSnap, jornada);
+      if (errHer) { setCerrando(false); alert('Error al leer las alineaciones heredadas: ' + errHer.message); return; }
+      Object.entries(porEquipo).forEach(([pid, { filas }]) => { alisByPart[pid] = filas; });
     }
 
     const subsByPart = {};
@@ -6273,22 +6255,13 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
         .eq('participante_id', equipoId)
         .eq('jornada', aliJornada);
       if (ali && ali.length > 0) { setAlineacion(ali); return; }
-      // Fallback: última jornada guardada <= aliJornada (no mostrar jornadas futuras)
-      const { data: ref } = await sb.from('alineaciones')
-        .select('jornada')
-        .eq('participante_id', equipoId)
-        .lte('jornada', aliJornada)
-        .order('jornada', { ascending: false })
-        .limit(1);
-      if (ref?.length > 0) {
-        const { data: ultima } = await sb.from('alineaciones')
-          .select('jugador_id, es_titular, orden_penalti, jugadores(nombre, equipo, posicion)')
-          .eq('participante_id', equipoId)
-          .eq('jornada', ref[0].jornada);
-        setAlineacion(ultima || []);
-      } else {
-        setAlineacion([]);
-      }
+      // Sin alineación propia: la heredada (última guardada anterior, sin
+      // los jugadores que ya no cuentan), como al calcular los puntos.
+      const filas = (await cargarAlineacionesHeredadas([equipoId], aliJornada)).porEquipo[equipoId]?.filas || [];
+      if (!filas.length) { setAlineacion([]); return; }
+      const { data: jugs } = await sb.from('jugadores').select('id, nombre, equipo, posicion').in('id', filas.map(a => a.jugador_id));
+      const jm = Object.fromEntries((jugs || []).map(j => [j.id, j]));
+      setAlineacion(filas.map(a => ({ jugador_id: a.jugador_id, es_titular: a.es_titular, orden_penalti: a.orden_penalti, jugadores: jm[a.jugador_id] || null })));
     };
     cargarAli();
   }, [equipoId, aliJornada]);
@@ -7915,8 +7888,26 @@ function ListaPenaltis({ items }) {
 // Aviso cuando Supabase rechaza un cambio por estar cerrada la jornada
 // (supabase_bloqueo_alineaciones.sql).
 const MSG_ALINEACION_CERRADA = 'La jornada está cerrada: solo se pueden cambiar los jugadores de partidos aplazados. Recarga la alineación.';
-const textoErrorAlineacion = e => /alineacion_cerrada/.test(e?.message || '') ? MSG_ALINEACION_CERRADA
-  : /sin_permiso/.test(e?.message || '') ? 'No puedes cambiar la alineación de este equipo.' : (e?.message || 'Error');
+// Rechazos de supabase_alineaciones_validacion.sql (la app ya lo impide; si
+// llegan es que los datos cambiaron mientras tanto o la app está desfasada).
+const ERRORES_ALINEACION = {
+  alineacion_jugador_ajeno: 'Hay un jugador que ya no es de tu equipo. Recarga la alineación.',
+  alineacion_lesionado:     'No puedes alinear a un jugador lesionado. Recarga la alineación.',
+  alineacion_posicion:      'Un titular juega en una posición que no es la suya. Recarga la alineación.',
+  alineacion_titulares:     'No puede haber más de 11 titulares.',
+  alineacion_formacion:     'Formación no válida: con 11 titulares tiene que haber 1 portero y una formación permitida.',
+  alineacion_usar_rpc:      'Tu versión de la app está desfasada. Recarga la página.',
+  comodin_desactivado:      'Este comodín no está activado en la liga.',
+  comodin_doble:            'No puedes usar dos comodines en la misma jornada.',
+  comodin_maximo:           'Has usado este comodín el máximo de veces permitido.',
+};
+const textoErrorAlineacion = e => {
+  const m = e?.message || '';
+  if (/alineacion_cerrada/.test(m)) return MSG_ALINEACION_CERRADA;
+  if (/sin_permiso/.test(m)) return 'No puedes cambiar la alineación de este equipo.';
+  const clave = Object.keys(ERRORES_ALINEACION).find(k => m.includes(k));
+  return clave ? ERRORES_ALINEACION[clave] : (m || 'Error');
+};
 
 // Guarda la alineación completa de un equipo en una jornada (sustituye la
 // anterior) en una sola petición: la RPC guardar_alineacion comprueba en
@@ -7936,6 +7927,63 @@ async function guardarFilasAlineacion(participanteId, jornada, registros) {
   const q = sb.from('alineaciones').delete().eq('participante_id', participanteId).eq('jornada', jornada);
   const { error: e2 } = registros.length ? await q.not('jugador_id', 'in', `(${registros.map(r => r.jugador_id).join(',')})`) : await q;
   return e2 ? textoErrorAlineacion(e2) : null;
+}
+
+// Alineación heredada: un equipo que no guarda alineación en una jornada
+// juega con la guardada más reciente anterior, pero solo con los jugadores
+// que siguen siendo suyos (plantilla o cesión de esa jornada) o que vendió
+// después del cierre de la jornada (ya habían jugado para él), salvo los
+// aplazados. Sin esta criba, un jugador vendido antes de la jornada puntuaba
+// para su equipo antiguo y para el nuevo. La criba la hace Supabase
+// (alineaciones_heredadas, supabase_alineaciones_validacion.sql) en una sola
+// petición para todos los equipos. Si aún no se ha ejecutado ese SQL, se hace
+// como antes: sin criba y con 2 peticiones por equipo.
+// partIds: equipos SIN alineación propia en `jornada`.
+// Devuelve { porEquipo: { pid: { jornada, filas } }, error }.
+async function cargarAlineacionesHeredadas(partIds, jornada) {
+  const porEquipo = {};
+  if (!sb || !partIds.length || jornada <= 1) return { porEquipo, error: null };
+  const { data, error } = await sb.rpc('alineaciones_heredadas', { p_participantes: partIds, p_jornada: jornada });
+  if (!error) {
+    (data || []).forEach(r => {
+      const e = (porEquipo[r.participante_id] = porEquipo[r.participante_id] || { jornada: r.jornada_ref, filas: [] });
+      e.filas.push({ participante_id: r.participante_id, jugador_id: r.jugador_id, es_titular: r.es_titular,
+                     orden_suplente: r.orden_suplente, posicion_usada: r.posicion_usada, orden_penalti: r.orden_penalti });
+    });
+    return { porEquipo, error: null };
+  }
+  const falta = /alineaciones_heredadas/.test(error.message || '') && /Could not find|does not exist|schema cache/i.test(error.message || '');
+  if (!falta) return { porEquipo, error };
+  const res = await Promise.all(partIds.map(async pid => {
+    const { data: ref, error: e1 } = await sb.from('alineaciones')
+      .select('jornada').eq('participante_id', pid)
+      .lt('jornada', jornada).order('jornada', { ascending: false }).limit(1);
+    if (e1 || !ref?.length) return e1 || null;
+    const { data: filas, error: e2 } = await sb.from('alineaciones')
+      .select('participante_id, jugador_id, es_titular, orden_suplente, posicion_usada, orden_penalti')
+      .eq('participante_id', pid).eq('jornada', ref[0].jornada);
+    if (filas?.length) porEquipo[pid] = { jornada: ref[0].jornada, filas };
+    return e2 || null;
+  }));
+  return { porEquipo, error: res.find(Boolean) || null };
+}
+
+// La misma regla en el navegador, para recorrer el histórico entero (logros).
+// Devuelve (pid, jornada, jugador_id) → ¿cuenta en su alineación heredada?
+function reglaAlineacionHeredada({ plantillas = [], cesiones = [], bajas = [], aplazados = [], cierres = [], snapshots = [] }) {
+  const propio = new Set(plantillas.map(r => `${r.participante_id}|${r.jugador_id}`));
+  const cedido = new Set(cesiones.map(c => `${c.participante_id}|${c.jornada}|${c.jugador_id}`));
+  const aplz   = new Set(aplazados.map(a => `${a.jornada}|${a.jugador_id}`));
+  const cierre = {};
+  snapshots.forEach(s => { const t = Date.parse(s.cerrada_at); if (!(cierre[s.jornada] <= t)) cierre[s.jornada] = t; });
+  cierres.forEach(c => { if (c.cierre) cierre[c.jornada] = Date.parse(c.cierre); });
+  const ventas = {};
+  bajas.forEach(b => (ventas[`${b.participante_id}|${b.jugador_id}`] = ventas[`${b.participante_id}|${b.jugador_id}`] || []).push(Date.parse(b.fecha)));
+  return (pid, j, jid) => {
+    if (propio.has(`${pid}|${jid}`) || cedido.has(`${pid}|${j}|${jid}`)) return true;
+    if (aplz.has(`${j}|${jid}`) || cierre[j] == null) return false;
+    return (ventas[`${pid}|${jid}`] || []).some(t => t >= cierre[j]);
+  };
 }
 
 function Alineacion({ participanteId, participanteNombre, jornadaActual, federacionId, federacion }) {
@@ -8024,23 +8072,11 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
       let fuente = ali || [];
       if (fuente.length === 0) {
-        // Sin alineación para esta jornada → usar la última guardada (solo jornadas anteriores)
-        const { data: ref } = await sb.from('alineaciones')
-          .select('jornada')
-          .eq('participante_id', participanteId)
-          .lt('jornada', jornada)
-          .order('jornada', { ascending: false })
-          .limit(1);
-        if (ref?.length > 0) {
-          const { data: ultima } = await sb.from('alineaciones')
-            .select('jugador_id, es_titular, orden_suplente, posicion_usada, orden_penalti')
-            .eq('participante_id', participanteId)
-            .eq('jornada', ref[0].jornada);
-          fuente = ultima || [];
-          setHeredadaDe(fuente.length > 0 ? ref[0].jornada : null);
-        } else {
-          setHeredadaDe(null);
-        }
+        // Sin alineación para esta jornada → la última guardada (jornadas
+        // anteriores), sin los jugadores que ya no cuentan (vendidos antes).
+        const h = (await cargarAlineacionesHeredadas([participanteId], jornada)).porEquipo[participanteId];
+        fuente = h?.filas || [];
+        setHeredadaDe(fuente.length > 0 ? h.jornada : null);
       } else {
         setHeredadaDe(null);
       }
@@ -8077,7 +8113,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
       if (historico.length > 0) {
         // Solo lectura, sin botones
-        const { data: jugsHist } = await sb.from('jugadores').select('id, nombre, equipo, posicion').in('id', historico);
+        const { data: jugsHist } = await sb.from('jugadores').select('id, nombre, equipo, posicion, posicion_alt').in('id', historico);
         for (const a of fuente) {
           if (historico.includes(a.jugador_id)) {
             e[a.jugador_id] = a.es_titular ? 'T' : 'S';
@@ -8086,7 +8122,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
             if (a.es_titular && a.orden_penalti != null)   pen[a.jugador_id] = a.orden_penalti;
           }
         }
-        setJugadoresHistoricos(jugsHist || []);
+        setJugadoresHistoricos((jugsHist || []).map(j => posEfec(j, posOverrides)));
       } else {
         setJugadoresHistoricos([]);
       }
@@ -8100,7 +8136,8 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
       }
 
       setEstado(e);
-      setOrdenSup(ord);
+      // Compacta a 1..N: al quitar vendidos o lesionados quedan huecos en el banquillo.
+      setOrdenSup(Object.fromEntries(Object.entries(ord).sort(([, a], [, b]) => a - b).map(([id], i) => [id, i + 1])));
       setPosicionUsada(pu);
       // Compacta a 1..N: al heredar pueden faltar lanzadores (vendidos, lesionados).
       setOrdenPen(Object.fromEntries(Object.entries(pen).sort(([, a], [, b]) => a - b).map(([id], i) => [id, i + 1])));
@@ -12128,27 +12165,14 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
     const partsSinAli = partIds.filter(id => !partsConAli.has(id));
     let alisFallback = [];
     if (partsSinAli.length > 0 && jornada > 1) {
-      // 1. Obtener la jornada más reciente guardada por cada equipo sin alineación
-      const { data: refData } = await sb.from('alineaciones')
-        .select('participante_id, jornada')
-        .lt('jornada', jornada)
-        .in('participante_id', partsSinAli)
-        .order('jornada', { ascending: false });
-      // Tomar solo la jornada más reciente por participante
-      const ultimaJornada = {};
-      for (const r of (refData || [])) {
-        if (!ultimaJornada[r.participante_id]) ultimaJornada[r.participante_id] = r.jornada;
+      const { porEquipo } = await cargarAlineacionesHeredadas(partsSinAli, jornada);
+      const filas = Object.values(porEquipo).flatMap(e => e.filas);
+      const ids = [...new Set(filas.map(a => a.jugador_id))];
+      if (ids.length) {
+        const { data: jugs } = await sb.from('jugadores').select('id, nombre, equipo, posicion, posicion_alt').in('id', ids);
+        const jm = Object.fromEntries((jugs || []).map(j => [j.id, j]));
+        alisFallback = filas.map(a => ({ ...a, jugadores: jm[a.jugador_id] || null }));
       }
-      // 2. Cargar las alineaciones de esa jornada para cada equipo (en paralelo)
-      const fallbackResults = await Promise.all(
-        Object.entries(ultimaJornada).map(([partId, jRef]) =>
-          sb.from('alineaciones')
-            .select('jugador_id, participante_id, orden_suplente, es_titular, posicion_usada, jugadores(id, nombre, equipo, posicion, posicion_alt)')
-            .eq('participante_id', partId)
-            .eq('jornada', jRef)
-        )
-      );
-      for (const { data } of fallbackResults) alisFallback = alisFallback.concat(data || []);
     }
 
     const alis = [...(alisDirectas || []), ...alisFallback];
@@ -21611,9 +21635,10 @@ function metricasLogrosExtra(partidos, participantes, extra = {}) {
 // atribuyen al equipo que tenía al jugador alineado (titular o suplente) ESA
 // jornada, no al dueño actual: fichar a un jugador no trae sus apariciones
 // anteriores. Si un equipo no guardó alineación, hereda la guardada más
-// reciente (como al calcular la jornada). Candidatos: fichados ahora o
-// alineados esa jornada (igual que calcularEstadisticasJugadores).
-function aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap) {
+// reciente (como al calcular la jornada), solo con los jugadores que
+// cuentan según `heredadaVale` (ver reglaAlineacionHeredada). Candidatos:
+// fichados ahora o alineados esa jornada (igual que calcularEstadisticasJugadores).
+function aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap, heredadaVale = null) {
   const onceIdeal = {}, jugadorJornada = {};
   const alinPorEquipo = {}; // pid → jornada → [jugador_id]
   alineaciones.forEach(a => {
@@ -21632,7 +21657,10 @@ function aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas,
       let ref = null;
       for (const x of js) { if (x <= j) ref = x; else break; }
       if (ref === null) return;
-      alinPorEquipo[pid][ref].forEach(jid => (alineados[jid] = alineados[jid] || new Set()).add(pid));
+      alinPorEquipo[pid][ref].forEach(jid => {
+        if (ref < j && heredadaVale && !heredadaVale(pid, j, jid)) return;
+        (alineados[jid] = alineados[jid] || new Set()).add(pid);
+      });
     });
     const candidatos = {};
     fichadosActuales.forEach(id => { candidatos[id] = ''; });
@@ -21697,7 +21725,7 @@ function detectarLogros(partidos, participantes, extra = {}) {
 
   // Once Ideal y Jugador de la Jornada (al equipo que lo tenía alineado esa jornada).
   const { onceIdeal: onceIdealPorEquipo, jugadorJornada: jugadorJornadaPorEquipo } =
-    aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap);
+    aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap, extra.heredadaVale);
 
   // Puntualidad: jornadas seguidas (de Liga Fantástica) con alineación
   // propia guardada, sin importar si es la titular real de esa jornada.
@@ -21926,7 +21954,7 @@ function progresoLogros(partidos, participantes, extra = {}) {
     ((confsPresentes.has('AFC') || confsPresentes.has('CONCACAF')) ? 1 : 0);
 
   const { onceIdeal: onceIdealPorEquipo, jugadorJornada: jugadorJornadaPorEquipo } =
-    aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap);
+    aparicionesDestacadosPorEquipo(puntosJugador, alineaciones, plantillas, jugadoresCatMap, extra.heredadaVale);
 
   const jornadasFantasticas = [...new Set(clasificacion.map(r => r.jornada))].sort((a, b) => a - b);
   const tieneAlineacionPropia = new Set(alineaciones.map(a => `${a.participante_id}_${a.jornada}`));
@@ -22181,10 +22209,22 @@ async function recalcularLogrosFederacion(federacion, participantes) {
            { data: ptsJugTodos }, { data: sustsTodas }, { data: jugCatTodos }, { data: plantsTodas }, { data: jornadaCfg },
            { data: tComps }, { data: tFases }, { data: tGrupos }, { data: tGruposPart }, { data: tPartidos }, { data: tCruces }] = resultados;
     const yaTiene = new Set((existentes || []).map(l => `${l.participante_id}|${l.categoria}|${l.tier}`));
+    // Qué jugadores cuentan en las alineaciones heredadas (ver
+    // reglaAlineacionHeredada). Si falta algún dato (p. ej. sin ejecutar
+    // supabase_alineaciones_validacion.sql), un jugador vendido no cuenta.
+    const [{ data: hCes }, { data: hBajas }, { data: hApl }, { data: hCierres }, { data: hSnaps }] = await Promise.all([
+      sb.from('cesiones').select('participante_id, jugador_id, jornada').eq('federacion_id', federacion.id).eq('estado', 'aprobada'),
+      obtenerTodasLasFilas(() => sb.from('plantilla_bajas').select('participante_id, jugador_id, fecha').eq('federacion_id', federacion.id).order('id')),
+      sb.from('jugadores_aplazados').select('jugador_id, jornada').eq('federacion_id', federacion.id),
+      sb.from('jornadas_cierre').select('jornada, cierre').eq('federacion_id', federacion.id),
+      obtenerTodasLasFilas(() => sb.from('alineaciones_snapshot').select('jornada, cerrada_at').eq('federacion_id', federacion.id).order('id')),
+    ]);
+    const heredadaVale = reglaAlineacionHeredada({ plantillas: plantsTodas || [], cesiones: hCes || [], bajas: hBajas || [],
+      aplazados: hApl || [], cierres: hCierres || [], snapshots: hSnaps || [] });
     const extraLogros = {
       clasificacion: clasifTodos || [], alineaciones: alinsTodas || [], puntosJugador: ptsJugTodos || [],
       sustitucionesAuto: sustsTodas || [], jugadoresCat: jugCatTodos || [], plantillas: plantsTodas || [],
-      jornadaConfig: jornadaCfg || [],
+      jornadaConfig: jornadaCfg || [], heredadaVale,
       maxJugadores: federacion?.max_jugadores ?? 14,
     };
     const detectados = detectarLogros(partidosTodos || [], participantes, extraLogros);

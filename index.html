@@ -15389,6 +15389,11 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
   const [msgJ, setMsgJ]             = useState('');
   const [abiertas, setAbiertas]     = useState([]);
   const [msgRes, setMsgRes]         = useState('');
+  const [torneos, setTorneos]       = useState([]);   // { id, nombre, quiniela_columna }
+  const [colTorneo, setColTorneo]   = useState({});   // id → columna escrita
+  const [ocultas, setOcultas]       = useState(new Set(federacion?.quiniela_columnas_ocultas || []));
+  const [colsComp, setColsComp]     = useState([]);   // columnas de competición con algún resultado
+  const [msgCols, setMsgCols]       = useState('');
 
   const nombre = id => participantes.find(p => p.id === id)?.nombre || '?';
   const flash = (set, t) => { set(t); setTimeout(() => set(''), 3500); };
@@ -15403,6 +15408,38 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
     setAbiertas(data || []);
   };
   useEffect(() => { if (sb && fedId) { cargarDelegados(); cargarAbiertas(); } }, [fedId]);
+
+  // Columnas de la clasificación: torneos (con su columna) y competiciones con resultados.
+  const cargarColumnas = async () => {
+    const [{ data: cs, error }, rs] = await Promise.all([
+      sb.from('competiciones').select('id, nombre, quiniela_columna').eq('federacion_id', fedId).order('created_at'),
+      cargarResultadosQuiniela(fedId),
+    ]);
+    if (error) { flash(setMsgCols, faltaColumna(error) ? 'Error: falta ejecutar supabase_quiniela_importacion.sql en Supabase.' : 'Error: ' + error.message); return; }
+    setTorneos(cs || []);
+    setColTorneo(Object.fromEntries((cs || []).map(c => [c.id, c.quiniela_columna || ''])));
+    const columnaDe = Object.fromEntries((cs || []).filter(c => c.quiniela_columna?.trim()).map(c => [c.nombre, c.quiniela_columna.trim()]));
+    const res = resumenQuiniela(rs.data || [], columnaDe);
+    setColsComp(ordenarCompeticiones([...new Set(Object.values(res).flatMap(a => Object.keys(a.porComp)))]));
+  };
+  useEffect(() => { if (sb && fedId && federacion?.quiniela_habilitada) cargarColumnas(); }, [fedId, federacion?.quiniela_habilitada]);
+
+  const guardarColumnas = async () => {
+    const cambios = torneos.filter(c => (colTorneo[c.id] || '').trim() !== (c.quiniela_columna || ''));
+    const res = await Promise.all(cambios.map(c => sb.from('competiciones')
+      .update({ quiniela_columna: (colTorneo[c.id] || '').trim().slice(0, 30) || null }).eq('id', c.id)));
+    let error = res.find(r => r.error)?.error;
+    let fed = null;
+    if (!error) {
+      ({ data: fed, error } = await sb.from('federaciones').update({ quiniela_columnas_ocultas: [...ocultas] })
+        .eq('id', fedId).select().single());
+    }
+    if (error) { flash(setMsgCols, faltaColumna(error) ? 'Error: falta ejecutar supabase_quiniela_importacion.sql en Supabase.' : 'Error: ' + error.message); return; }
+    onFederacionUpdate(fed);
+    flash(setMsgCols, 'Guardado correctamente');
+    cargarColumnas();
+  };
+  const alternarColumna = id => setOcultas(o => { const n = new Set(o); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
   const cargarJornada = async () => {
     if (!sb || !fedId || !federacion?.quiniela_habilitada) { setDatos(null); return; }
@@ -15540,6 +15577,51 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
       </div>
 
       {federacion?.quiniela_habilitada && <>
+        <div className="card">
+          <h2>Clasificación de quinielas</h2>
+          <h3 style={{fontSize:'.92rem', margin:'.2rem 0 .4rem'}}>Columnas de torneos</h3>
+          <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
+            Los aciertos de cada torneo suman en la columna que le pongas (p. ej. TN). Varios torneos pueden compartir
+            columna. Vacío: el torneo tiene su propia columna con su nombre. Se aplica también a las quinielas ya resueltas.
+          </p>
+          {torneos.length === 0
+            ? <p style={{fontSize:'.85rem', color:'var(--texto2)'}}>No hay torneos en esta liga.</p>
+            : <table style={{marginBottom:'.8rem'}}>
+                <tbody>
+                  {torneos.map(c => (
+                    <tr key={c.id}>
+                      <td style={{fontWeight:600, paddingRight:'.8rem'}}>{c.nombre}</td>
+                      <td>
+                        <input type="text" maxLength={30} value={colTorneo[c.id] || ''} placeholder={c.nombre} list="quiniela-columnas"
+                               onChange={e => setColTorneo(m => ({ ...m, [c.id]: e.target.value }))}
+                               style={{width:150, padding:'.3rem .5rem', border:'1.5px solid var(--borde)', borderRadius:8, fontSize:'.88rem'}} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>}
+          <datalist id="quiniela-columnas">
+            {[...new Set([...colsComp, ...Object.values(colTorneo).map(v => v.trim()).filter(Boolean)])].map(v => <option key={v} value={v} />)}
+          </datalist>
+          <h3 style={{fontSize:'.92rem', margin:'.2rem 0 .4rem'}}>Columnas visibles</h3>
+          <div style={{display:'flex', flexWrap:'wrap', gap:'.4rem 1rem', marginBottom:'.8rem'}}>
+            {[...COLUMNAS_QUINIELA.map(c => ({ id: c.id, titulo: c.titulo, ayuda: c.ayuda })),
+              ...colsComp.map(c => ({ id: 'comp:' + c, titulo: c, ayuda: `Aciertos en ${c}` }))].map(c => (
+              <label key={c.id} title={c.ayuda} style={{display:'flex', alignItems:'center', gap:'.3rem', fontSize:'.88rem'}}>
+                <input type="checkbox" checked={!ocultas.has(c.id)} onChange={() => alternarColumna(c.id)} />
+                {c.titulo}
+              </label>
+            ))}
+          </div>
+          <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap'}}>
+            <button className="btn-ok" onClick={guardarColumnas}>Guardar</button>
+            {msgCols && <span style={{fontSize:'.88rem', fontWeight:600, color: msgCols.startsWith('Error') ? '#dc3545' : 'var(--verde)'}}>{msgCols}</span>}
+          </div>
+          <p style={{fontSize:'.75rem', color:'var(--texto2)', marginTop:'.5rem'}}>
+            #, Equipo y Total se ven siempre. Dinero solo aparece si alguna quiniela ha tenido premio o coste.
+          </p>
+        </div>
+
         <div className="card">
           <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', gap:'.5rem', flexWrap:'wrap', marginBottom:'.5rem'}}>
             <h2 style={{margin:0}}>Partidos de la quiniela</h2>
@@ -17786,6 +17868,28 @@ function cargarQuiniela(fedId, jornada) {
   return sb.rpc('preparar_quiniela', { p_federacion_id: fedId, p_jornada: jornada });
 }
 
+// Resultados de todas las quinielas resueltas de la federación. Sin
+// supabase_quiniela_importacion.sql faltan jornadas/ganadas/max_aciertos:
+// se cargan sin ellas (cada fila cuenta como una jornada).
+const COLS_RESULTADO_QUINIELA = 'participante_id, jornada, aciertos, exactos, por_competicion, ganador, premio, coste';
+const faltaColumna = error => /column|schema cache/i.test(error?.message || '');
+async function cargarResultadosQuiniela(fedId) {
+  const consulta = cols => obtenerTodasLasFilas(() => sb.from('quiniela_resultados').select(cols)
+    .eq('federacion_id', fedId).order('jornada').order('participante_id'));
+  let r = await consulta(COLS_RESULTADO_QUINIELA + ', jornadas, ganadas, max_aciertos');
+  if (r.error && faltaColumna(r.error)) r = await consulta(COLS_RESULTADO_QUINIELA);
+  if (r.error) console.error('[Quiniela] Error al cargar la clasificación:', r.error.message);
+  return r;   // { data, error }
+}
+
+// Nombre de torneo → columna de la clasificación de quinielas (solo los
+// que tienen una asignada en competiciones.quiniela_columna).
+async function cargarColumnasTorneoQuiniela(fedId) {
+  const { data, error } = await sb.from('competiciones').select('nombre, quiniela_columna').eq('federacion_id', fedId);
+  if (error) return {};
+  return Object.fromEntries((data || []).filter(c => c.quiniela_columna?.trim()).map(c => [c.nombre, c.quiniela_columna.trim()]));
+}
+
 // Tras cerrar una jornada o calcular resultados (en segundo plano: un fallo
 // aquí no afecta a lo demás). Si la quiniela de la jornada está lista, la
 // resuelve; si faltan resultados, se resolverá al calcular el último.
@@ -17953,25 +18057,51 @@ function MatrizPronosticos({ partidos, pronosticos, participantes, miParticipant
   );
 }
 
-// Clasificación acumulada de quinielas. Desempate: aciertos de resultado
-// exacto y, después, quinielas ganadas.
-function ClasificacionQuiniela({ resultados, participantes, miParticipanteId }) {
-  const comps = ordenarCompeticiones([...new Set(resultados.flatMap(r => Object.keys(r.por_competicion || {})))]);
-  const tabla = participantes.map(p => {
-    const rs = resultados.filter(r => r.participante_id === p.id);
-    const porComp = {};
-    rs.forEach(r => Object.entries(r.por_competicion || {}).forEach(([c, n]) => { porComp[c] = (porComp[c] || 0) + n; }));
-    return {
-      p, porComp, jugadas: rs.length,
-      aciertos: rs.reduce((s, r) => s + r.aciertos, 0),
-      exactos:  rs.reduce((s, r) => s + r.exactos, 0),
-      ganadas:  rs.filter(r => r.ganador).length,
-      dinero:   rs.reduce((s, r) => s + Number(r.premio) - Number(r.coste), 0),
-    };
-  }).sort((a, b) => b.aciertos - a.aciertos || b.exactos - a.exactos || b.ganadas - a.ganadas
-                    || a.p.nombre.localeCompare(b.p.nombre, 'es'));
-  const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
+// Clasificación acumulada de quinielas. Una fila de quiniela_resultados
+// puede resumir varias jornadas (clasificación importada, jornada 0): trae
+// `jornadas`, `ganadas` y `max_aciertos`; en las normales van a null.
+// `columnaDe`: nombre de competición → columna (competiciones.quiniela_columna).
+function resumenQuiniela(resultados, columnaDe = {}) {
+  const porEquipo = {};
+  resultados.forEach(r => {
+    const a = porEquipo[r.participante_id] = porEquipo[r.participante_id]
+      || { jugadas: 0, aciertos: 0, exactos: 0, ganadas: 0, max: 0, dinero: 0, porComp: {} };
+    a.jugadas  += r.jornadas ?? 1;
+    a.aciertos += r.aciertos;
+    a.exactos  += r.exactos;
+    a.ganadas  += r.ganadas ?? (r.ganador ? 1 : 0);
+    a.max       = Math.max(a.max, r.max_aciertos ?? r.aciertos);
+    a.dinero   += Number(r.premio || 0) - Number(r.coste || 0);
+    Object.entries(r.por_competicion || {}).forEach(([c, n]) => {
+      const col = columnaDe[c] || c;
+      a.porComp[col] = (a.porComp[col] || 0) + n;
+    });
+  });
+  return porEquipo;
+}
+// Orden: aciertos, plenos (resultados exactos), jornadas ganadas y máximo en una jornada.
+const ordenQuiniela = (a, b) => b.aciertos - a.aciertos || b.exactos - a.exactos || b.ganadas - a.ganadas || b.max - a.max;
+const COLUMNAS_QUINIELA = [
+  { id: 'jor',    titulo: 'JOR',      ayuda: 'Jornadas de quiniela jugadas' },
+  { id: 'pleno',  titulo: 'Pleno 11', ayuda: 'Resultados exactos acertados (primer desempate)' },
+  { id: 'jg',     titulo: 'JG',       ayuda: 'Jornadas ganadas, también empatando (segundo desempate)' },
+  { id: 'max',    titulo: 'MAX',      ayuda: 'Máximo de aciertos en una jornada (tercer desempate)' },
+  { id: 'dinero', titulo: 'Dinero',   ayuda: 'Premios menos costes' },
+];
+
+function ClasificacionQuiniela({ resultados, participantes, miParticipanteId, columnaDe = {}, ocultas = [] }) {
+  const res = resumenQuiniela(resultados, columnaDe);
+  const oculta = new Set(ocultas);
+  const comps = ordenarCompeticiones([...new Set(Object.values(res).flatMap(a => Object.keys(a.porComp)))])
+    .filter(c => !oculta.has('comp:' + c));
+  const vacio = { jugadas: 0, aciertos: 0, exactos: 0, ganadas: 0, max: 0, dinero: 0, porComp: {} };
+  const tabla = participantes.map(p => ({ p, ...(res[p.id] || vacio) }))
+    .sort((a, b) => ordenQuiniela(a, b) || a.p.nombre.localeCompare(b.p.nombre, 'es'));
   const hayDinero = tabla.some(f => f.dinero !== 0);
+  const cols = COLUMNAS_QUINIELA.filter(c => !oculta.has(c.id) && (c.id !== 'dinero' || hayDinero));
+  const valor = (f, id) => id === 'jor' ? f.jugadas : id === 'pleno' ? f.exactos : id === 'max' ? f.max
+    : id === 'jg' ? (f.ganadas ? `🏆 ${f.ganadas}` : 0) : (f.dinero ? fmt(f.dinero) : '—');
+  const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
   let rk = 0;
   return (
     <div className="card">
@@ -17985,27 +18115,22 @@ function ClasificacionQuiniela({ resultados, participantes, miParticipanteId }) 
                 <tr>
                   <th style={{textAlign:'right'}}>#</th>
                   <th>Equipo</th>
-                  {comps.map(c => <th key={c} style={num}>{c}</th>)}
                   <th style={num} title="Aciertos totales">Total</th>
-                  <th style={num} title="Aciertos de resultado exacto (primer desempate)">Exactos</th>
-                  <th style={num} title="Quinielas ganadas (segundo desempate)">Ganadas</th>
-                  {hayDinero && <th className="solo-escritorio" style={num} title="Premios menos costes">Dinero</th>}
+                  {cols.map(c => <th key={c.id} style={num} title={c.ayuda}>{c.titulo}</th>)}
+                  {comps.map(c => <th key={c} style={num} title={`Aciertos en ${c}`}>{c}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {tabla.map((f, i) => {
-                  const ant = tabla[i - 1];
-                  if (!ant || ant.aciertos !== f.aciertos || ant.exactos !== f.exactos || ant.ganadas !== f.ganadas) rk = i + 1;
+                  if (i === 0 || ordenQuiniela(tabla[i - 1], f) !== 0) rk = i + 1;
                   const propio = f.p.id === miParticipanteId;
                   return (
                     <tr key={f.p.id} style={{background: propio ? 'rgba(63,128,41,.10)' : undefined}}>
                       <td style={{...num, color:'var(--texto2)'}}>{rk}</td>
                       <td style={{fontWeight: propio ? 800 : 600}}>{f.p.nombre}</td>
-                      {comps.map(c => <td key={c} style={num}>{f.porComp[c] || 0}</td>)}
                       <td style={{...num, fontWeight:800}}>{f.aciertos}</td>
-                      <td style={num}>{f.exactos}</td>
-                      <td style={num}>{f.ganadas ? `🏆 ${f.ganadas}` : 0}</td>
-                      {hayDinero && <td className="solo-escritorio" style={{...num, color: f.dinero < 0 ? '#dc3545' : undefined}}>{f.dinero ? fmt(f.dinero) : '—'}</td>}
+                      {cols.map(c => <td key={c.id} style={{...num, color: c.id === 'dinero' && f.dinero < 0 ? '#dc3545' : undefined}}>{valor(f, c.id)}</td>)}
+                      {comps.map(c => <td key={c} style={num}>{f.porComp[c] || 0}</td>)}
                     </tr>
                   );
                 })}
@@ -18013,7 +18138,8 @@ function ClasificacionQuiniela({ resultados, participantes, miParticipanteId }) 
             </table>
           </div>
           <p style={{fontSize:'.7rem', color:'var(--texto2)', marginTop:'.4rem'}}>
-            Cada acierto vale 1, sea 1·X·2 o resultado exacto. Empates: primero los aciertos de resultado exacto y después las quinielas ganadas.
+            Cada acierto vale 1, sea 1·X·2 o resultado exacto. Empates: primero los plenos (resultados exactos acertados),
+            después las jornadas ganadas y, por último, el máximo de aciertos en una jornada.
           </p>
         </>}
     </div>
@@ -18033,6 +18159,7 @@ function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin })
   const [guardando, setGuardando]     = useState(false);
   const [msg, setMsg]                 = useState('');
   const [resultados, setResultados]   = useState(null);
+  const [columnaDe, setColumnaDe]     = useState({});     // torneo → columna de la clasificación
   const [msgCopia, setMsgCopia]       = useState('');
 
   const esDelegado = isAdmin || delegados.some(d => d.participante_id === miParticipanteId);
@@ -18068,8 +18195,8 @@ function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin })
 
   useEffect(() => {
     if (tab !== 'clasificacion' || resultados || !sb || !fedId) return;
-    sb.from('quiniela_resultados').select('participante_id, jornada, aciertos, exactos, por_competicion, ganador, premio, coste')
-      .eq('federacion_id', fedId).then(({ data }) => setResultados(data || []));
+    Promise.all([cargarResultadosQuiniela(fedId), cargarColumnasTorneoQuiniela(fedId)])
+      .then(([rs, columnaDe]) => { setResultados(rs.data || []); setColumnaDe(columnaDe); });
   }, [tab, fedId]);
 
   if (!federacion?.quiniela_habilitada) {
@@ -18090,7 +18217,7 @@ function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin })
   const premio = q?.estado === 'resuelta' ? Number(q.premio || 0) : Number(federacion.quiniela_premio || 0);
   const coste  = q?.estado === 'resuelta' ? Number(q.coste || 0)  : Number(federacion.quiniela_coste || 0);
   const est = estadoQuiniela(q);
-  const jornadas = [...new Set([jornadaActual, ...lista.map(x => x.jornada)])].sort((a, b) => b - a);
+  const jornadas = [...new Set([jornadaActual, ...lista.filter(x => x.jornada > 0).map(x => x.jornada)])].sort((a, b) => b - a);
   const competiciones = [...new Set(partidos.map(m => m.competicion))];
 
   const guardar = async () => {
@@ -18141,7 +18268,8 @@ function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin })
       </div>
 
       {tab === 'clasificacion' && (resultados === null ? <Spinner />
-        : <ClasificacionQuiniela resultados={resultados} participantes={participantes} miParticipanteId={miParticipanteId} />)}
+        : <ClasificacionQuiniela resultados={resultados} participantes={participantes} miParticipanteId={miParticipanteId}
+                                   columnaDe={columnaDe} ocultas={federacion.quiniela_columnas_ocultas || []} />)}
 
       {tab !== 'clasificacion' && (
         <div className="card">
@@ -18563,9 +18691,7 @@ async function calcularPalmaresTemporada(federacion, participantes) {
       .eq('federacion_id', fedId).order('id')) : vacio,
     sb.from('divisiones').select('id, nombre').order('id'),
     sb.from('competiciones').select('id, nombre').eq('federacion_id', fedId).order('created_at'),
-    federacion.quiniela_habilitada ? obtenerTodasLasFilas(() => sb.from('quiniela_resultados')
-      .select('participante_id, jornada, aciertos, exactos, ganador')
-      .eq('federacion_id', fedId).order('jornada').order('participante_id')) : vacio,
+    federacion.quiniela_habilitada ? cargarResultadosQuiniela(fedId) : vacio,
   ]);
   const error = [clas, h2h, divs, comps, quin].find(r => r.error)?.error;
   if (error) throw error;
@@ -18656,18 +18782,17 @@ async function calcularPalmaresTemporada(federacion, participantes) {
   // Quiniela
   const qRows = quin.data.filter(r => partIds.includes(r.participante_id));
   if (qRows.length) {
-    const agg = {};
-    qRows.forEach(r => {
-      const a = agg[r.participante_id] = agg[r.participante_id] || { aciertos: 0, exactos: 0, ganadas: 0 };
-      a.aciertos += r.aciertos; a.exactos += r.exactos; if (r.ganador) a.ganadas++;
-    });
-    const orden = Object.entries(agg).sort(([pa, a], [pb, b]) => b.aciertos - a.aciertos || b.exactos - a.exactos
-                                            || b.ganadas - a.ganadas || nom(pa).localeCompare(nom(pb), 'es'));
+    // Una fila puede resumir varias jornadas (clasificación importada, J0):
+    // su récord es max_aciertos, no el total.
+    const orden = Object.entries(resumenQuiniela(qRows))
+      .sort(([pa, a], [pb, b]) => ordenQuiniela(a, b) || nom(pa).localeCompare(nom(pb), 'es'));
     competiciones.push({ tipo: 'quiniela', nombre: 'Quiniela', participantes: orden.length,
       entradas: orden.map(([pid, a], i) => entrada(i + 1, pid, { puntos_comp: a.aciertos,
-        detalle: `${a.exactos} exactos · ${a.ganadas} ganadas` })) });
-    empatados(qRows, r => r.aciertos).forEach(r => records.push({ tipo: 'mas_aciertos_quiniela', valor: r.aciertos,
-      participante_id: r.participante_id, equipo: nom(r.participante_id), detalle: `J${r.jornada}` }));
+        detalle: `${a.exactos} plenos · ${a.ganadas} ganadas` })) });
+    const maxFila = r => r.max_aciertos ?? r.aciertos;
+    empatados(qRows, maxFila).forEach(r => records.push({ tipo: 'mas_aciertos_quiniela', valor: maxFila(r),
+      participante_id: r.participante_id, equipo: nom(r.participante_id),
+      detalle: r.jornadas != null ? 'Antes de la app' : `J${r.jornada}` }));
   }
 
   return { competiciones: competiciones.map((c, i) => ({ ...c, orden: i + 1, incluir: true })), records };

@@ -13346,11 +13346,44 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
 
   const loadComps = async () => {
     // (sin supabase_torneo_consolacion.sql, sin la columna consolacion)
-    let { data, error } = await sb.from('competiciones').select('id,nombre,created_at,consolacion')
-      .eq('federacion_id', fedId).order('created_at');
+    // (sin supabase_torneos_agrupados.sql, sin torneo_principal_id ni orden_grupo)
+    let { data, error } = await cargarCompeticionesFed(fedId, 'id,nombre,created_at,consolacion');
     if (error && /consolacion/.test(error.message || ''))
-      ({ data } = await sb.from('competiciones').select('id,nombre,created_at').eq('federacion_id', fedId).order('created_at'));
+      ({ data } = await cargarCompeticionesFed(fedId, 'id,nombre,created_at'));
     setComps(data || []);
+  };
+  // Grupos de torneos: principal + torneos de consolación (un solo nivel).
+  const gruposT = gruposDeTorneos(comps);
+  const sinColGrupo = comps.length > 0 && !('torneo_principal_id' in comps[0]);
+  const errorGrupo = e => /torneo_principal_id|orden_grupo/.test(e.message) ? 'falta ejecutar supabase_torneos_agrupados.sql en Supabase.'
+    : /torneo_grupo_niveles/.test(e.message) ? 'solo se admite un nivel: el torneo principal no puede colgar de otro ni tener torneos que cuelguen de él a la vez.'
+    : /torneo_grupo_/.test(e.message) ? 'ese torneo no puede ser el principal.' : e.message;
+  const cambiarPrincipal = async val => {
+    const pr = val ? comps.find(c => String(c.id) === String(val)) : null;
+    if (pr && !confirm(`"${compAct?.nombre}" pasará a formar parte de "${pr.nombre}" como torneo de consolación (sin logros de Pasar ronda, Remontada, Campeón ni Finalista). ¿Continuar?`)) return;
+    const orden = pr ? Math.max(0, ...gruposT.hijosDe(pr.id).map(c => c.orden_grupo ?? 0)) + 1 : 0;
+    const cambio = { torneo_principal_id: pr ? pr.id : null, orden_grupo: orden };
+    setBusy(true);
+    let { error } = await sb.from('competiciones').update(pr ? { ...cambio, consolacion: true } : cambio).eq('id', compSel);
+    if (error && /consolacion/.test(error.message || '')) ({ error } = await sb.from('competiciones').update(cambio).eq('id', compSel));
+    setBusy(false);
+    if (error) { flash('Error: ' + errorGrupo(error)); return; }
+    setComps(p => p.map(c => c.id === compSel ? { ...c, ...cambio, ...(pr && 'consolacion' in c ? { consolacion: true } : {}) } : c));
+    flash(pr ? `Ahora forma parte de "${pr.nombre}"` : 'Ya es un torneo independiente');
+  };
+  // Orden de los torneos de consolación de un grupo (decide los puestos del palmarés).
+  const [arrastrando, setArrastrando] = useState(null);
+  const ordenarGrupo = async (principalId, ids) => {
+    const prev = comps;
+    setComps(p => p.map(c => ids.includes(c.id) ? { ...c, orden_grupo: ids.indexOf(c.id) + 1 } : c));
+    const res = await Promise.all(ids.map((id, k) => sb.from('competiciones').update({ orden_grupo: k + 1 }).eq('id', id)));
+    const err = res.find(r => r.error)?.error;
+    if (err) { setComps(prev); flash('Error: ' + errorGrupo(err)); }
+  };
+  const moverEnGrupo = (principalId, id, destino) => {
+    const ids = gruposT.hijosDe(principalId).map(c => c.id).filter(x => x !== id);
+    ids.splice(Math.max(0, Math.min(destino, ids.length)), 0, id);
+    ordenarGrupo(principalId, ids);
   };
   const loadFases = async cid => {
     const { data } = await sb.from('fases_competicion').select('*')
@@ -13882,13 +13915,19 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
       {/* Lista de competiciones */}
       {!compSel && (<>
         {comps.length===0 && <p style={{color:'var(--texto2)', marginBottom:'1rem'}}>Sin competiciones.</p>}
-        {comps.map(c => (
-          <div key={c.id} style={rowB}>
-            <span style={{flex:1, fontWeight:600}}>{c.nombre}{c.consolacion && <span style={{fontWeight:400, fontSize:'.78rem', color:'var(--texto2)'}}> · 🩹 Consolación</span>}</span>
-            <button style={sBtn} onClick={() => setCompSel(c.id)}>Gestionar</button>
-            <button style={dBtn} onClick={() => borrarComp(c.id)}>Borrar</button>
-          </div>
-        ))}
+        {gruposT.principales.flatMap(pr => [pr, ...gruposT.hijosDe(pr.id)]).map(c => {
+          const hijo = gruposT.esHijo(c.id);
+          return (
+            <div key={c.id} style={{...rowB, ...(hijo ? { marginLeft:'1.4rem' } : {})}}>
+              <span style={{flex:1, fontWeight:600}}>
+                {hijo && <span style={{color:'var(--texto2)', fontWeight:400}}>↳ </span>}
+                {c.nombre}{c.consolacion && <span style={{fontWeight:400, fontSize:'.78rem', color:'var(--texto2)'}}> · 🩹 Consolación</span>}
+              </span>
+              <button style={sBtn} onClick={() => setCompSel(c.id)}>Gestionar</button>
+              <button style={dBtn} onClick={() => borrarComp(c.id)}>Borrar</button>
+            </div>
+          );
+        })}
         {showNewComp ? (
           <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem', flexWrap:'wrap', alignItems:'center'}}>
             <input placeholder="Nombre de la competición" value={newCompName}
@@ -13910,6 +13949,45 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
           🩹 Torneo de consolación
           <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>(sin logros de Pasar ronda, Remontada, Campeón ni Finalista)</span>
         </label>
+        {!sinColGrupo && (() => {
+          const hijos = gruposT.hijosDe(compSel);
+          const opciones = gruposT.principales.filter(c => c.id !== compSel);
+          return (<>
+            <label style={{display:'flex', alignItems:'center', gap:'.4rem', fontSize:'.84rem', marginBottom:'.75rem', flexWrap:'wrap'}}
+                   title="Agrupa este torneo dentro de otro: clasificación general conjunta y un solo puesto en el palmarés">
+              🗂️ Forma parte de
+              <select value={compAct?.torneo_principal_id ?? ''} disabled={busy || hijos.length > 0} onChange={e => cambiarPrincipal(e.target.value)}
+                      style={{...inp, padding:'.25rem .4rem', fontSize:'.84rem'}}>
+                <option value="">— ninguno (torneo independiente) —</option>
+                {opciones.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+              </select>
+              {hijos.length > 0 && <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>(es un torneo principal)</span>}
+            </label>
+            {hijos.length > 0 && (
+              <div style={{border:'1px solid var(--borde)', borderRadius:8, padding:'.6rem .7rem', marginBottom:'.9rem'}}>
+                <div style={{fontWeight:700, fontSize:'.86rem', marginBottom:'.2rem'}}>Orden de los torneos del grupo</div>
+                <div style={{fontSize:'.76rem', color:'var(--texto2)', marginBottom:'.45rem'}}>
+                  Arrastra para ordenar. En el palmarés, este torneo da los primeros puestos; después, el primero de la lista,
+                  luego el segundo… (tantos puestos como equipos acaben en cada uno).
+                </div>
+                <div style={{...rowB, marginBottom:'.3rem', opacity:.75}}><span style={{flex:1, fontWeight:600}}>1. {compAct?.nombre} (principal)</span></div>
+                {hijos.map((c, k) => (
+                  <div key={c.id} draggable
+                       onDragStart={e => { setArrastrando(c.id); e.dataTransfer.effectAllowed = 'move'; }}
+                       onDragOver={e => e.preventDefault()}
+                       onDrop={e => { e.preventDefault(); if (arrastrando != null && arrastrando !== c.id) moverEnGrupo(compSel, arrastrando, k); setArrastrando(null); }}
+                       onDragEnd={() => setArrastrando(null)}
+                       style={{...rowB, marginBottom:'.3rem', cursor:'grab', opacity: arrastrando === c.id ? .4 : 1}}>
+                    <span style={{color:'var(--texto2)'}}>⠿</span>
+                    <span style={{flex:1, fontWeight:600}}>{k + 2}. {c.nombre}</span>
+                    <button style={sBtn} disabled={k === 0} onClick={() => moverEnGrupo(compSel, c.id, k - 1)} title="Subir">↑</button>
+                    <button style={sBtn} disabled={k === hijos.length - 1} onClick={() => moverEnGrupo(compSel, c.id, k + 1)} title="Bajar">↓</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>);
+        })()}
         {fases.length===0 && <p style={{color:'var(--texto2)', marginBottom:'1rem'}}>Sin fases. Añade una.</p>}
         {fases.map(f => (
           <div key={f.id} style={rowB}>
@@ -14593,6 +14671,12 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     setOrigen(o => o.comp === cid ? { ...o, fases: fs, fase: fs.length === 1 ? String(fs[0].id) : '', ronda: 1 } : o);
     if (!fs.length) flash('Error: esa competición no tiene fases eliminatorias ni de grupos');
   };
+  // En un torneo de consolación agrupado, por defecto los eliminados de su torneo principal.
+  useEffect(() => {
+    if (!sorteo || origen.comp) return;
+    const pr = gruposDeTorneos(comps).principalDe(faseProp.competicion_id);
+    if (pr) elegirCompOrigen(String(pr.id));
+  }, [!!sorteo]);
   const cargarEliminados = async () => {
     const fo = origen.fases.find(f => String(f.id) === String(origen.fase));
     if (!fo) { flash('Error: elige la fase'); return; }
@@ -15412,14 +15496,13 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
   // Columnas de la clasificación: torneos (con su columna) y competiciones con resultados.
   const cargarColumnas = async () => {
     const [{ data: cs, error }, rs] = await Promise.all([
-      sb.from('competiciones').select('id, nombre, quiniela_columna').eq('federacion_id', fedId).order('created_at'),
+      cargarCompeticionesFed(fedId, 'id, nombre, created_at, quiniela_columna'),
       cargarResultadosQuiniela(fedId),
     ]);
     if (error) { flash(setMsgCols, faltaColumna(error) ? 'Error: falta ejecutar supabase_quiniela_importacion.sql en Supabase.' : 'Error: ' + error.message); return; }
     setTorneos(cs || []);
     setColTorneo(Object.fromEntries((cs || []).map(c => [c.id, c.quiniela_columna || ''])));
-    const columnaDe = Object.fromEntries((cs || []).filter(c => c.quiniela_columna?.trim()).map(c => [c.nombre, c.quiniela_columna.trim()]));
-    const res = resumenQuiniela(rs.data || [], columnaDe);
+    const res = resumenQuiniela(rs.data || [], columnasQuinielaDe(cs || []));
     setColsComp(ordenarCompeticiones([...new Set(Object.values(res).flatMap(a => Object.keys(a.porComp)))]));
   };
   useEffect(() => { if (sb && fedId && federacion?.quiniela_habilitada) cargarColumnas(); }, [fedId, federacion?.quiniela_habilitada]);
@@ -15582,7 +15665,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
           <h3 style={{fontSize:'.92rem', margin:'.2rem 0 .4rem'}}>Columnas de torneos</h3>
           <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
             Los aciertos de cada torneo suman en la columna que le pongas (p. ej. TN). Varios torneos pueden compartir
-            columna. Vacío: el torneo tiene su propia columna con su nombre. Se aplica también a las quinielas ya resueltas.
+            columna. Vacío: el torneo tiene su propia columna con su nombre (un torneo de consolación agrupado suma en la de su torneo principal). Se aplica también a las quinielas ya resueltas.
           </p>
           {torneos.length === 0
             ? <p style={{fontSize:'.85rem', color:'var(--texto2)'}}>No hay torneos en esta liga.</p>
@@ -16944,6 +17027,96 @@ function PrediccionTorneo({ federacion, compId, fases, grupos, gMiembros, partid
   </>);
 }
 
+// Clasificación general de un grupo de torneos (principal + consolaciones):
+// puntos fantasy de todos sus partidos, ordenados por el total (desempate: la
+// media). "Final" = dónde acabó cada equipo (último torneo del grupo que jugó).
+function GeneralGrupoTorneo({ torneos, nombre }) {
+  const [datos, setDatos] = useState(null);   // { fases, partidos, grupos, gm, cruces } | { error }
+  const clave = torneos.map(c => c.id).join(',');
+  useEffect(() => {
+    if (!sb || !torneos.length) return;
+    let vivo = true;
+    setDatos(null);
+    (async () => {
+      const { data: fs, error: eF } = await sb.from('fases_competicion').select('*').in('competicion_id', torneos.map(c => c.id)).order('orden');
+      if (eF) { if (vivo) setDatos({ error: eF.message }); return; }
+      const faseIds = (fs || []).map(f => f.id);
+      if (!faseIds.length) { if (vivo) setDatos({ fases: [], partidos: [], grupos: [], gm: {}, cruces: [] }); return; }
+      const elimIds = fs.filter(f => f.tipo === 'eliminatoria').map(f => f.id);
+      const [rP, rG, rC] = await Promise.all([
+        obtenerTodasLasFilas(() => sb.from('partidos_competicion').select('*').in('fase_id', faseIds).order('id')),
+        sb.from('grupos_competicion').select('*').in('fase_id', faseIds),
+        elimIds.length ? sb.from('cruces_competicion').select('*').in('fase_id', elimIds) : Promise.resolve({ data: [] }),
+      ]);
+      const err = rP.error || rG.error || rC.error;
+      if (err) { if (vivo) setDatos({ error: err.message }); return; }
+      const gm = {};
+      const gids = (rG.data || []).map(g => g.id);
+      if (gids.length) {
+        const { data: gps } = await sb.from('grupos_participantes').select('grupo_id, participante_id').in('grupo_id', gids);
+        (gps || []).forEach(r => { (gm[r.grupo_id] = gm[r.grupo_id] || []).push(r.participante_id); });
+      }
+      if (vivo) setDatos({ fases: fs, partidos: rP.data || [], grupos: rG.data || [], gm, cruces: rC.data || [] });
+    })();
+    return () => { vivo = false; };
+  }, [clave]);
+
+  const tabla = useMemo(() => {
+    if (!datos || datos.error) return null;
+    const st = calcularEstadisticasTorneo({ fases: datos.fases, partidos: datos.partidos, grupos: datos.grupos });
+    const puestos = puestosGrupoTorneos(torneos.map(c => ({ comp: c,
+      res: rondasTorneo(datos.fases.filter(f => f.competicion_id === c.id), datos.grupos, datos.gm, datos.partidos, datos.cruces).res })));
+    const porPid = Object.fromEntries(st.filas.map(r => [r.pid, r]));
+    const pids = [...new Set([...Object.keys(porPid), ...Object.keys(puestos)])];
+    return pids.map(pid => {
+      const r = porPid[pid] || { pj: 0, g: 0, e: 0, p: 0, ptsSum: 0, ptsN: 0 };
+      return { pid, ...r, media: r.ptsN ? r.ptsSum / r.ptsN : null, final: puestos[pid] };
+    }).sort((a, b) => b.ptsSum - a.ptsSum || (b.media ?? -1e9) - (a.media ?? -1e9) || nombre(a.pid).localeCompare(nombre(b.pid), 'es'));
+  }, [datos]);
+
+  const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
+  const f1 = v => v == null ? '—' : fmtNumPalmares(Math.round(v * 10) / 10);
+  if (!datos) return <div className="loading">Cargando...</div>;
+  if (datos.error) return <div className="card"><div className="empty">Error al cargar: {datos.error}</div></div>;
+  return (
+    <div className="card">
+      <h2 style={{marginBottom:'.3rem'}}>🏅 Clasificación general</h2>
+      <p style={{fontSize:'.78rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
+        Puntos fantasy en todos los partidos de {torneos.map(c => c.nombre).join(', ')}. Ordenada por el total; a igualdad, por la media.
+      </p>
+      {!tabla.length ? <div className="empty">Aún no hay partidos jugados.</div> : (
+        <div style={{overflowX:'auto'}}>
+          <table className="tabla-jugadores">
+            <thead>
+              <tr>
+                <th style={num}>#</th><th>Equipo</th>
+                <th style={num} title="Partidos jugados">PJ</th><th style={num}>G</th><th style={num}>E</th><th style={num}>P</th>
+                <th style={num} title="Puntos fantasy totales">Pts</th>
+                <th style={num} title="Media de puntos fantasy por partido">Media</th>
+                <th title="Dónde acabó: último torneo del grupo que jugó y ronda alcanzada (puesto en el palmarés)">Final</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tabla.map((r, i) => (
+                <tr key={r.pid}>
+                  <td style={{...num, color:'var(--texto2)'}}>{i + 1}</td>
+                  <td style={{fontWeight:600}}>{nombre(r.pid)}</td>
+                  <td style={num}>{r.pj}</td><td style={num}>{r.g}</td><td style={num}>{r.e}</td><td style={num}>{r.p}</td>
+                  <td style={{...num, fontWeight:800}}>{f1(r.ptsSum)}</td>
+                  <td style={num}>{f1(r.media)}</td>
+                  <td style={{fontSize:'.8rem', whiteSpace:'nowrap'}}>
+                    {r.final ? <>{etiquetaPuesto({ tipo: 'torneo' }, r.final.puesto)} <span style={{color:'var(--texto2)'}}>· {r.final.detalle}</span></> : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TorneosVista({ federacion, participantes, isAdmin }) {
   const fedId  = federacion?.id;
   const baremo = useMemo(() => {
@@ -16965,8 +17138,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
 
   useEffect(() => {
     if (!sb||!fedId) return;
-    sb.from('competiciones').select('id,nombre').eq('federacion_id',fedId).order('created_at')
-      .then(({data})=>setComps(data||[]));
+    cargarCompeticionesFed(fedId, 'id,nombre,created_at').then(({data})=>setComps(data||[]));
   }, [fedId]);
 
   useEffect(() => {
@@ -17016,10 +17188,13 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
     </div>
   );
 
+  // Torneos agrupados: en la lista solo los principales; dentro, uno por pestaña.
+  const gruposT = gruposDeTorneos(comps);
+  const grupoAct = compSel ? gruposT.grupoDe(compSel) : [];
   if (!compSel) return (
     <div className="card"><h2>Torneos</h2>
       <div style={{display:'flex',flexWrap:'wrap',gap:'.5rem',marginTop:'.5rem'}}>
-        {comps.map(c=>(
+        {gruposT.principales.map(c=>(
           <button key={c.id} onClick={()=>setCompSel(c.id)}
             style={{padding:'.5rem 1.1rem',borderRadius:8,border:'1.5px solid var(--borde)',
               background:'var(--fondo-alt)',cursor:'pointer',fontWeight:600,fontSize:'.9rem'}}>
@@ -17031,6 +17206,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
   );
 
   const compNombre = comps.find(c=>c.id===compSel)?.nombre;
+  const vistaGeneral = vistaT === 'general' && grupoAct.length > 1;
   // Grupos (clasificación) y partidos sueltos (resultados) en texto para WhatsApp.
   const textoTorneoWA = () => {
     const nom = pid => nomMap[pid]?.nombre || '?';
@@ -17182,8 +17358,27 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
         {!cargando && fases.length > 0 && <BotonCopiarWA texto={textoTorneoWA} />}
       </div>
       <div className="card" style={{marginBottom:'.5rem'}}>
-        <h2>{compNombre}</h2>
-        {fases.length > 0 && (
+        <h2>{vistaGeneral ? grupoAct[0].nombre : compNombre}</h2>
+        {grupoAct.length > 1 && (
+          <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem', flexWrap:'wrap'}}>
+            {grupoAct.map(c => [c.id, c.nombre]).concat([['general', '🏅 General']]).map(([id, t]) => {
+              const on = id === 'general' ? vistaGeneral : !vistaGeneral && id === compSel;
+              return (
+                <button key={id} onClick={() => {
+                          if (id === 'general') { setVistaT('general'); return; }
+                          if (vistaT === 'general') setVistaT('fases');
+                          if (id !== compSel) { setFases([]); setGrupos([]); setPartidos([]); setCruces([]); setCompSel(id); }
+                        }}
+                  style={{padding:'.3rem .8rem', borderRadius:16, fontSize:'.8rem', cursor:'pointer', fontWeight: on ? 700 : 500,
+                          border:`1.5px solid ${on ? '#0d6efd' : 'var(--borde)'}`,
+                          background: on ? 'rgba(13,110,253,.10)' : 'var(--fondo-alt)', color:'var(--texto)'}}>
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!vistaGeneral && fases.length > 0 && (
           <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem'}}>
             {[['fases', '🏆 Competición'], ['stats', '📊 Estadísticas'], ['pred', '🔮 Predicción']].map(([k, t]) => (
               <button key={k} onClick={() => setVistaT(k)}
@@ -17196,7 +17391,8 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
           </div>
         )}
       </div>
-      {cargando ? <div className="loading">Cargando...</div>
+      {vistaGeneral ? <GeneralGrupoTorneo torneos={grupoAct} nombre={pid => nomMap[pid]?.nombre || '?'} />
+        : cargando ? <div className="loading">Cargando...</div>
         : vistaT === 'stats' ? <EstadisticasTorneo fases={fases} partidos={partidos} grupos={grupos} nombre={pid => nomMap[pid]?.nombre || '?'} />
         : vistaT === 'pred' ? <PrediccionTorneo federacion={federacion} compId={compSel} fases={fases} grupos={grupos} gMiembros={gMiembros}
                                                 partidos={partidos} cruces={cruces} participantes={participantes} isAdmin={isAdmin}
@@ -17882,12 +18078,23 @@ async function cargarResultadosQuiniela(fedId) {
   return r;   // { data, error }
 }
 
-// Nombre de torneo → columna de la clasificación de quinielas (solo los
-// que tienen una asignada en competiciones.quiniela_columna).
+// Nombre de torneo → columna de la clasificación de quinielas: la suya
+// (competiciones.quiniela_columna) o, en un torneo de consolación agrupado
+// sin columna propia, la de su torneo principal (o el nombre de este).
+function columnasQuinielaDe(cs) {
+  const g = gruposDeTorneos(cs);
+  const propia = c => c?.quiniela_columna?.trim() || null;
+  const out = {};
+  cs.forEach(c => {
+    const pr = g.principalDe(c.id);
+    const col = propia(c) || (pr ? propia(pr) || pr.nombre : null);
+    if (col && col !== c.nombre) out[c.nombre] = col;
+  });
+  return out;
+}
 async function cargarColumnasTorneoQuiniela(fedId) {
-  const { data, error } = await sb.from('competiciones').select('nombre, quiniela_columna').eq('federacion_id', fedId);
-  if (error) return {};
-  return Object.fromEntries((data || []).filter(c => c.quiniela_columna?.trim()).map(c => [c.nombre, c.quiniela_columna.trim()]));
+  const { data, error } = await cargarCompeticionesFed(fedId, 'id, nombre, created_at, quiniela_columna');
+  return error ? {} : columnasQuinielaDe(data || []);
 }
 
 // Tras cerrar una jornada o calcular resultados (en segundo plano: un fallo
@@ -18653,6 +18860,63 @@ function rondasTorneo(fases, grupos, gMiembros, partidos, cruces = []) {
   return { res, dudoso };
 }
 
+// ── Torneos agrupados (supabase_torneos_agrupados.sql) ─────────
+// Un torneo de consolación puede colgar de un torneo principal
+// (competiciones.torneo_principal_id, un solo nivel) con un orden dentro del
+// grupo (orden_grupo). Sin esas columnas, cada torneo va por separado.
+const COLS_GRUPO_TORNEO = 'torneo_principal_id, orden_grupo';
+async function cargarCompeticionesFed(fedId, cols) {
+  const consulta = c => sb.from('competiciones').select(c).eq('federacion_id', fedId).order('created_at');
+  let r = await consulta(`${cols}, ${COLS_GRUPO_TORNEO}`);
+  if (r.error && /torneo_principal_id|orden_grupo/.test(r.error.message || '')) r = await consulta(cols);
+  return r;
+}
+// Grupo de cada torneo: el principal primero y después sus torneos por orden.
+// → { grupoDe(id) → [comps], esHijo(id), principales: comps sin principal }
+function gruposDeTorneos(comps) {
+  const porId = Object.fromEntries(comps.map(c => [String(c.id), c]));
+  const principalDe = c => c.torneo_principal_id != null && porId[String(c.torneo_principal_id)] ? String(c.torneo_principal_id) : null;
+  const hijos = {};
+  comps.forEach(c => { const pr = principalDe(c); if (pr) (hijos[pr] = hijos[pr] || []).push(c); });
+  Object.values(hijos).forEach(l => l.sort((a, b) => (a.orden_grupo ?? 0) - (b.orden_grupo ?? 0)
+                                                 || String(a.created_at || '').localeCompare(String(b.created_at || ''))));
+  return {
+    principales: comps.filter(c => !principalDe(c)),
+    hijosDe: id => hijos[String(id)] || [],
+    esHijo: id => !!(porId[String(id)] && principalDe(porId[String(id)])),
+    principalDe: id => { const c = porId[String(id)]; const pr = c && principalDe(c); return pr ? porId[pr] : null; },
+    grupoDe: id => {
+      const c = porId[String(id)];
+      if (!c) return [];
+      const pr = principalDe(c) ? porId[principalDe(c)] : c;
+      return [pr, ...(hijos[String(pr.id)] || [])];
+    },
+  };
+}
+// Puestos del palmarés de un grupo de torneos. `torneos`: [{ comp, res }] en
+// orden (res = ronda alcanzada por equipo, de rondasTorneo). Cada equipo
+// cuenta en el último torneo del grupo que jugó; el principal da los
+// primeros puestos, después el primer torneo de consolación, etc. Dentro de
+// cada torneo, por ronda alcanzada (empatados en la misma ronda comparten
+// el mejor puesto). → { pid: { puesto (código del palmarés), detalle } }
+function puestosGrupoTorneos(torneos) {
+  const ultimo = {};
+  torneos.forEach(({ res }, i) => Object.keys(res).forEach(pid => { ultimo[pid] = i; }));
+  const out = {};
+  let base = 0;
+  torneos.forEach(({ comp, res }, i) => {
+    const pids = Object.keys(res).filter(pid => ultimo[pid] === i);
+    const rango = pid => rangoPuesto({ tipo: 'torneo' }, res[pid]);
+    pids.forEach(pid => {
+      const n = base + 1 + pids.filter(o => rango(o) < rango(pid)).length;
+      out[pid] = { puesto: n <= 2 ? n : PUESTO_EXACTO + n,
+                   detalle: `${comp.nombre}: ${etiquetaPuesto({ tipo: 'torneo' }, res[pid])}`.slice(0, 120) };
+    });
+    base += pids.length;
+  });
+  return out;
+}
+
 // Clasificación de una división de la Liga FILFA (mismas reglas que LigaH2H.computeClasif).
 function clasificacionLigaPalmares(equipos, ms, criterios) {
   const stats = {};
@@ -18690,7 +18954,7 @@ async function calcularPalmaresTemporada(federacion, participantes) {
       .select('id, jornada, division_id, local_id, visitante_id, pts_local, pts_visitante, fantasy_local, fantasy_visitante')
       .eq('federacion_id', fedId).order('id')) : vacio,
     sb.from('divisiones').select('id, nombre').order('id'),
-    sb.from('competiciones').select('id, nombre').eq('federacion_id', fedId).order('created_at'),
+    cargarCompeticionesFed(fedId, 'id, nombre, created_at'),
     federacion.quiniela_habilitada ? cargarResultadosQuiniela(fedId) : vacio,
   ]);
   const error = [clas, h2h, divs, comps, quin].find(r => r.error)?.error;
@@ -18768,13 +19032,30 @@ async function calcularPalmaresTemporada(federacion, participantes) {
         (gps || []).forEach(r => { (gm[r.grupo_id] = gm[r.grupo_id] || []).push(r.participante_id); });
       }
     }
-    comps.data.forEach(co => {
-      const fasesC = (fs || []).filter(f => f.competicion_id === co.id);
-      const { res, dudoso } = rondasTorneo(fasesC, gs, gm, ps, cs);
+    const rondasDe = co => rondasTorneo((fs || []).filter(f => f.competicion_id === co.id), gs, gm, ps, cs);
+    const avisoRondas = 'No se pudo deducir del todo quién llegó a cada ronda: revísalo.';
+    const grupos = gruposDeTorneos(comps.data);
+    grupos.principales.forEach(co => {
+      const hijos = grupos.hijosDe(co.id);
+      if (hijos.length) {
+        // Grupo (principal + consolaciones): una sola competición, con puestos seguidos.
+        const torneos = [co, ...hijos].map(c => ({ comp: c, ...rondasDe(c) }));
+        const puestos = puestosGrupoTorneos(torneos);
+        const pids = Object.keys(puestos).filter(pid => partIds.includes(pid));
+        if (!pids.length) return;
+        const dudosos = torneos.filter(t => t.dudoso).map(t => t.comp.nombre);
+        competiciones.push({ tipo: 'torneo', nombre: co.nombre.slice(0, 60), participantes: pids.length,
+          aviso: dudosos.length ? `${avisoRondas} (${dudosos.join(', ')})` : null,
+          entradas: pids.sort((a, b) => rangoPuesto({ tipo: 'torneo' }, puestos[a].puesto) - rangoPuesto({ tipo: 'torneo' }, puestos[b].puesto)
+                                        || nom(a).localeCompare(nom(b), 'es'))
+                        .map(pid => entrada(puestos[pid].puesto, pid, { detalle: puestos[pid].detalle })) });
+        return;
+      }
+      const { res, dudoso } = rondasDe(co);
       const pids = Object.keys(res).filter(pid => partIds.includes(pid));
       if (!pids.length) return;
       competiciones.push({ tipo: 'torneo', nombre: co.nombre.slice(0, 60), participantes: pids.length,
-        aviso: dudoso ? 'No se pudo deducir del todo quién llegó a cada ronda: revísalo.' : null,
+        aviso: dudoso ? avisoRondas : null,
         entradas: pids.sort((a, b) => rangoPuesto({ tipo: 'torneo' }, res[a]) - rangoPuesto({ tipo: 'torneo' }, res[b]) || nom(a).localeCompare(nom(b), 'es')).map(pid => entrada(res[pid], pid)) });
     });
   }

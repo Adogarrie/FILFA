@@ -44,11 +44,12 @@ Componentes React principales (búsqueda rápida por nombre de función):
 
 ## Base de datos (Supabase)
 
-- `supabase_schema.sql` es el esquema base. El resto de `supabase_*.sql` en la raíz son
+- Todo el SQL está en `query/`, agrupado por tema en subcarpetas (índice en `query/README.md`).
+  `query/base/supabase_schema.sql` es el esquema base. El resto de `supabase_*.sql` son
   **migraciones incrementales** (una por feature/fix), pensadas para pegarse y ejecutarse
   en el SQL Editor de Supabase en orden cronológico según se fueron creando. No hay
   herramienta de migraciones automatizada: cada `.sql` nuevo es una migración manual.
-- `supabase_seguridad.sql` activa Supabase Auth real + RLS (obligatorio antes de producción).
+- `query/base/supabase_seguridad.sql` activa Supabase Auth real + RLS (obligatorio antes de producción).
 - `legacy/` — código y SQL de features descontinuadas, ya sin referencias en `index.html`.
   No tocar salvo que se retome explícitamente esa funcionalidad (ver `legacy/README.md`).
 
@@ -68,7 +69,8 @@ Componentes React principales (búsqueda rápida por nombre de función):
   sin TypeScript, sin JSX externo (todo vía Babel standalone in-browser). `index.html` sigue
   siendo el único archivo que se edita: el build de despliegue (`compilar.js`) no cambia
   eso. No dividir el archivo ni añadir más pasos de build salvo que el usuario lo pida.
-- Cambios de esquema van en un `supabase_*.sql` nuevo y descriptivo (no editar
+- Cambios de esquema van en un `supabase_*.sql` nuevo y descriptivo, en la subcarpeta de `query/`
+  de su tema (no editar
   `supabase_schema.sql` retroactivamente salvo que el usuario lo pida).
 - Comentarios de UI y nombres de dominio están en español; mantener ese idioma en el código
   de la app (variables, textos, mensajes) para consistencia.

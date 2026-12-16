@@ -31,7 +31,7 @@ FILFA/
 ├── transfermarkt_scraper.py   # Fase 1: jugadores y valores de mercado
 ├── cargar_jugadores.py        # Sube el resultado del scraper a Supabase
 ├── actualizar_temporada.py    # Refresca valores/activos en cada ventana de mercado
-├── supabase_schema.sql        # Base de datos (ejecutar en Supabase)
+├── query/                     # SQL de Supabase por temas (ver query/README.md)
 ├── requirements.txt           # Dependencias Python
 ├── .env.example               # Plantilla de configuración
 └── legacy/                    # Scripts y SQL de features descontinuadas (ver legacy/README.md)
@@ -59,7 +59,7 @@ Verás la app con datos de ejemplo: clasificación, plantillas y mercado.
 
 1. Crea un proyecto gratuito en [supabase.com](https://supabase.com).
 
-2. Ve a **SQL Editor** en el panel de Supabase y pega el contenido de `supabase_schema.sql`. Haz clic en **Run**.
+2. Ve a **SQL Editor** en el panel de Supabase y pega el contenido de `query/base/supabase_schema.sql`. Haz clic en **Run**.
 
 3. Ve a **Settings → API** y copia:
    - **Project URL** → `SUPABASE_URL`
@@ -89,13 +89,13 @@ const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...';
 
 ## Paso 2.1 — Seguridad: login real con Supabase Auth (obligatorio en producción)
 
-Antes de abrir la app a tus amigos, ejecuta `supabase_seguridad.sql` en el
+Antes de abrir la app a tus amigos, ejecuta `query/base/supabase_seguridad.sql` en el
 **SQL Editor** de Supabase. Esto cierra el login con contraseñas en texto
 plano y las políticas RLS abiertas, sustituyéndolas por Supabase Auth
 (email + contraseña, o Google) y reglas donde cada equipo solo puede
 modificar sus propios datos.
 
-1. Pega y ejecuta `supabase_seguridad.sql`.
+1. Pega y ejecuta `query/base/supabase_seguridad.sql`.
 2. (Opcional) Para permitir "Continuar con Google": en el panel de Supabase
    ve a **Authentication → Providers → Google**, crea unas credenciales
    OAuth en [Google Cloud Console](https://console.cloud.google.com)

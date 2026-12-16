@@ -17067,11 +17067,40 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
     const puestos = puestosGrupoTorneos(torneos.map(c => ({ comp: c,
       res: rondasTorneo(datos.fases.filter(f => f.competicion_id === c.id), datos.grupos, datos.gm, datos.partidos, datos.cruces).res })));
     const porPid = Object.fromEntries(st.filas.map(r => [r.pid, r]));
-    const pids = [...new Set([...Object.keys(porPid), ...Object.keys(puestos)])];
+    // Puntos por jornada fantasy disputada en el grupo (partidos y jornadas de
+    // fases por puntos). Cada jornada cuenta una vez por equipo; null = sin puntos.
+    const porJ = {};
+    const anotar = (pid, j, v) => {
+      const m = porJ[pid] = porJ[pid] || new Map();
+      if (!m.has(j) || (m.get(j) == null && v != null)) m.set(j, v);
+    };
+    const faseDe = Object.fromEntries(datos.fases.map(f => [f.id, f]));
+    datos.partidos.forEach(m => {
+      const f = faseDe[m.fase_id];
+      if (!f || !m.participante_local_id || !m.participante_visitante_id || !partidoJugado(m)) return;
+      const clave = m.jornada_fantasy != null ? Number(m.jornada_fantasy) : 'p' + m.id;
+      [['L', m.participante_local_id], ['V', m.participante_visitante_id]].forEach(([lado, pid]) => {
+        let v = numONull(lado === 'L' ? m.fantasy_local : m.fantasy_visitante);
+        if (v == null && f.modo === 'puntos') v = lado === 'L' ? Number(m.goles_local) - ventajaLocal(f, m) : Number(m.goles_visitante);
+        anotar(pid, clave, v != null && !Number.isNaN(v) ? v : null);
+      });
+    });
+    datos.fases.filter(f => f.tipo === 'grupos' && f.modo === 'puntos').forEach(f => {
+      const miembros = new Set(datos.grupos.filter(g => g.fase_id === f.id).flatMap(g => datos.gm[g.id] || []));
+      miembros.forEach(pid => (f.jornadas || []).forEach(j => {
+        const v = f.puntos?.[pid]?.[j];
+        anotar(pid, Number(j), v != null && !Number.isNaN(Number(v)) ? Number(v) : null);
+      }));
+    });
+    const pids = [...new Set([...Object.keys(porPid), ...Object.keys(puestos), ...Object.keys(porJ)])];
     return pids.map(pid => {
-      const r = porPid[pid] || { pj: 0, g: 0, e: 0, p: 0, ptsSum: 0, ptsN: 0 };
-      return { pid, ...r, media: r.ptsN ? r.ptsSum / r.ptsN : null, final: puestos[pid] };
-    }).sort((a, b) => b.ptsSum - a.ptsSum || (b.media ?? -1e9) - (a.media ?? -1e9) || nombre(a.pid).localeCompare(nombre(b.pid), 'es'));
+      const r = porPid[pid] || { pj: 0, g: 0, e: 0, p: 0 };
+      const js = [...(porJ[pid] || new Map()).entries()];
+      const pts = js.reduce((t, [, v]) => t + (v ?? 0), 0);
+      const faltan = js.filter(([, v]) => v == null).map(([j]) => typeof j === 'number' ? `J${j}` : 'un partido sin jornada');
+      return { pid, pj: r.pj, g: r.g, e: r.e, p: r.p, jornadas: js.length, pts, media: js.length ? pts / js.length : null,
+               faltan, final: puestos[pid] };
+    }).sort((a, b) => b.pts - a.pts || (b.media ?? -1e9) - (a.media ?? -1e9) || nombre(a.pid).localeCompare(nombre(b.pid), 'es'));
   }, [datos]);
 
   const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
@@ -17082,17 +17111,27 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
     <div className="card">
       <h2 style={{marginBottom:'.3rem'}}>🏅 Clasificación general</h2>
       <p style={{fontSize:'.78rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
-        Puntos fantasy en todos los partidos de {torneos.map(c => c.nombre).join(', ')}. Ordenada por el total; a igualdad, por la media.
+        Puntos fantasy de cada jornada disputada en {torneos.map(c => c.nombre).join(', ')} (partidos y jornadas de clasificación
+        por puntos). Media = puntos ÷ jornadas disputadas. Ordenada por el total; a igualdad, por la media.
       </p>
+      {tabla.some(r => r.faltan.length) && (
+        <div style={{fontSize:'.8rem', background:'#fff3cd', color:'#664d03', border:'1px solid #ffe69c', borderRadius:8,
+                     padding:'.45rem .6rem', marginBottom:'.6rem'}}>
+          ⚠️ Faltan puntos fantasy de alguna jornada: {tabla.filter(r => r.faltan.length)
+            .map(r => `${nombre(r.pid)} (${r.faltan.join(', ')})`).join('; ')}. Esa jornada cuenta como disputada con 0 puntos:
+          revisa los puntos de la fase de clasificación o recalcula el partido.
+        </div>
+      )}
       {!tabla.length ? <div className="empty">Aún no hay partidos jugados.</div> : (
         <div style={{overflowX:'auto'}}>
           <table className="tabla-jugadores">
             <thead>
               <tr>
                 <th style={num}>#</th><th>Equipo</th>
+                <th style={num} title="Jornadas fantasy disputadas en el grupo (partidos y jornadas de clasificación)">J</th>
                 <th style={num} title="Partidos jugados">PJ</th><th style={num}>G</th><th style={num}>E</th><th style={num}>P</th>
                 <th style={num} title="Puntos fantasy totales">Pts</th>
-                <th style={num} title="Media de puntos fantasy por partido">Media</th>
+                <th style={num} title="Puntos ÷ jornadas disputadas">Media</th>
                 <th title="Dónde acabó: último torneo del grupo que jugó y ronda alcanzada (puesto en el palmarés)">Final</th>
               </tr>
             </thead>
@@ -17101,8 +17140,12 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
                 <tr key={r.pid}>
                   <td style={{...num, color:'var(--texto2)'}}>{i + 1}</td>
                   <td style={{fontWeight:600}}>{nombre(r.pid)}</td>
+                  <td style={num}>{r.jornadas}</td>
                   <td style={num}>{r.pj}</td><td style={num}>{r.g}</td><td style={num}>{r.e}</td><td style={num}>{r.p}</td>
-                  <td style={{...num, fontWeight:800}}>{f1(r.ptsSum)}</td>
+                  <td style={{...num, fontWeight:800}}>
+                    {r.faltan.length > 0 && <span title={`Sin puntos en ${r.faltan.join(', ')}: cuenta como jornada disputada con 0`} style={{cursor:'help'}}>⚠️ </span>}
+                    {f1(r.pts)}
+                  </td>
                   <td style={num}>{f1(r.media)}</td>
                   <td style={{fontSize:'.8rem', whiteSpace:'nowrap'}}>
                     {r.final ? <>{etiquetaPuesto({ tipo: 'torneo' }, r.final.puesto)} <span style={{color:'var(--texto2)'}}>· {r.final.detalle}</span></> : '—'}

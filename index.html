@@ -17030,6 +17030,13 @@ function PrediccionTorneo({ federacion, compId, fases, grupos, gMiembros, partid
 // Clasificación general de un grupo de torneos (principal + consolaciones):
 // puntos fantasy de todos sus partidos, ordenados por el total (desempate: la
 // media). "Final" = dónde acabó cada equipo (último torneo del grupo que jugó).
+// Color de cada torneo del grupo: el principal dorado; las consolaciones, en
+// el orden del grupo, otros tonos (fondo translúcido: vale en modo claro y oscuro).
+const COLORES_GRUPO_TORNEO = ['#d4a017', '#0d6efd', '#6f42c1', '#20a39e', '#fd7e14', '#d63384', '#6c757d'];
+const colorTorneoGrupo = i => COLORES_GRUPO_TORNEO[Math.min(i, COLORES_GRUPO_TORNEO.length - 1)];
+const estiloTorneoGrupo = i => ({ background: colorTorneoGrupo(i) + '22', border: `1.5px solid ${colorTorneoGrupo(i)}`,
+                                  borderRadius: 12, padding: '.08rem .5rem', display: 'inline-block', whiteSpace: 'nowrap' });
+
 function GeneralGrupoTorneo({ torneos, nombre }) {
   const [datos, setDatos] = useState(null);   // { fases, partidos, grupos, gm, cruces } | { error }
   const clave = torneos.map(c => c.id).join(',');
@@ -17114,6 +17121,10 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
         Puntos fantasy de cada jornada disputada en {torneos.map(c => c.nombre).join(', ')} (partidos y jornadas de clasificación
         por puntos). Media = puntos ÷ jornadas disputadas. Ordenada por el total; a igualdad, por la media.
       </p>
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.35rem', alignItems:'center', fontSize:'.76rem', marginBottom:'.6rem'}}>
+        <span style={{color:'var(--texto2)'}}>Final:</span>
+        {torneos.map((c, i) => <span key={c.id} style={estiloTorneoGrupo(i)}>{i === 0 ? '🏆 ' : ''}{c.nombre}</span>)}
+      </div>
       {tabla.some(r => r.faltan.length) && (
         <div style={{fontSize:'.8rem', background:'#fff3cd', color:'#664d03', border:'1px solid #ffe69c', borderRadius:8,
                      padding:'.45rem .6rem', marginBottom:'.6rem'}}>
@@ -17148,7 +17159,12 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
                   </td>
                   <td style={num}>{f1(r.media)}</td>
                   <td style={{fontSize:'.8rem', whiteSpace:'nowrap'}}>
-                    {r.final ? <>{etiquetaPuesto({ tipo: 'torneo' }, r.final.puesto)} <span style={{color:'var(--texto2)'}}>· {r.final.detalle}</span></> : '—'}
+                    {r.final ? <>
+                      <span style={{display:'inline-block', minWidth:'5.2rem', fontWeight:600}}>{etiquetaPuesto({ tipo: 'torneo' }, r.final.puesto)}</span>
+                      <span style={estiloTorneoGrupo(r.final.torneo)} title={torneos[r.final.torneo]?.nombre}>
+                        {r.final.torneo === 0 ? '🏆 ' : ''}{torneos[r.final.torneo]?.nombre}: <strong>{r.final.ronda}</strong>
+                      </span>
+                    </> : '—'}
                   </td>
                 </tr>
               ))}
@@ -18952,7 +18968,7 @@ function puestosGrupoTorneos(torneos) {
     const rango = pid => rangoPuesto({ tipo: 'torneo' }, res[pid]);
     pids.forEach(pid => {
       const n = base + 1 + pids.filter(o => rango(o) < rango(pid)).length;
-      out[pid] = { puesto: n <= 2 ? n : PUESTO_EXACTO + n,
+      out[pid] = { puesto: n <= 2 ? n : PUESTO_EXACTO + n, torneo: i, ronda: etiquetaPuesto({ tipo: 'torneo' }, res[pid]),
                    detalle: `${comp.nombre}: ${etiquetaPuesto({ tipo: 'torneo' }, res[pid])}`.slice(0, 120) };
     });
     base += pids.length;

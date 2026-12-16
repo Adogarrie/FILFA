@@ -15784,7 +15784,8 @@ const sugerirTemporada = () => { const y = new Date().getFullYear(); return `${y
 function SelectorPuestoPalmares({ tipo, valor, onChange, max = 40 }) {
   return tipo === 'torneo'
     ? <select value={valor} onChange={e => onChange(Number(e.target.value))} style={{...inpPalmares, width:122}}>
-        {puestosTorneo([valor]).map(n => <option key={n} value={n}>{etiquetaPuesto({ tipo: 'torneo' }, n)}</option>)}
+        {puestosTorneo([valor, ...Array.from({ length: Math.max(0, max - 2) }, (_, i) => PUESTO_EXACTO + 3 + i)])
+          .map(n => <option key={n} value={n}>{etiquetaPuesto({ tipo: 'torneo' }, n)}</option>)}
       </select>
     : <input type="number" min="1" max={Math.max(max, valor)} value={valor}
              onChange={e => onChange(Math.max(1, parseInt(e.target.value, 10) || 1))} style={{...inpPalmares, width:58}} />;
@@ -15988,8 +15989,34 @@ function EntradaPalmaresAdmin({ e, comp, participantes, onCambio }) {
   );
 }
 
+// Torneo con puestos seguidos (1.º, 2.º, 3.º…) en vez de rondas: el de un
+// grupo (principal + consolaciones, ver puestosGrupoTorneos), que usa los
+// códigos 1, 2 y PUESTO_EXACTO + n. `entradas` = sus entradas del palmarés.
+const torneoPorPuestos = (comp, entradas = []) => comp.tipo === 'torneo' && (!!comp.agrupado
+  || (entradas.length > 2 && entradas.every(e => e.puesto <= 2 || e.puesto > PUESTO_EXACTO)));
+const codigoPuestoTorneo = n => n <= 2 ? n : PUESTO_EXACTO + n;
+
 // Tabla de puntos editable (puesto → puntos).
-function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange }) {
+function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange, porPuestos = false }) {
+  if (porPuestos) {
+    // Torneo agrupado: 1.º, 2.º, 3.º… hasta el último puesto (códigos 1, 2, 103, 104…).
+    const n = Math.max(nPuestos, 3, ...Object.keys(tabla).map(Number).map(k => k > PUESTO_EXACTO ? k - PUESTO_EXACTO : k));
+    const puestos = Array.from({ length: n }, (_, i) => codigoPuestoTorneo(i + 1));
+    return (
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.35rem .6rem'}}>
+        {puestos.map((p, i) => (
+          <label key={p} style={{display:'flex', alignItems:'center', gap:'.25rem', fontSize:'.78rem'}}>
+            <span style={{color:'var(--texto2)', minWidth:26}} title={etiquetaPuesto(comp, p)}>{i + 1}.º</span>
+            <input type="number" step="any" value={tabla[p] ?? ''} placeholder="0"
+                   onChange={e => { const t = { ...tabla }; if (e.target.value === '') delete t[p]; else t[p] = Number(e.target.value); onChange(t); }}
+                   style={{...inpPalmares, width:56}} />
+          </label>
+        ))}
+        <button onClick={() => onChange({ ...tabla, [codigoPuestoTorneo(n + 1)]: 0 })}
+                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto</button>
+      </div>
+    );
+  }
   const puestos = comp.tipo === 'torneo' ? puestosTorneo(Object.keys(tabla))
     : Array.from({ length: Math.max(nPuestos, ...Object.keys(tabla).map(Number), 3) }, (_, i) => i + 1);
   return (
@@ -16039,7 +16066,11 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     if (!sb || !fedId) return;
     recargar();
     sb.from('divisiones').select('id, nombre').order('id').then(({ data }) => setDivisiones(data || []));
-    sb.from('competiciones').select('id, nombre').eq('federacion_id', fedId).order('created_at').then(({ data }) => setTorneosApp(data || []));
+    // Las consolaciones agrupadas no tienen palmarés propio: van en el de su torneo principal.
+    cargarCompeticionesFed(fedId, 'id, nombre, created_at').then(({ data }) => {
+      const g = gruposDeTorneos(data || []);
+      setTorneosApp(g.principales.map(c => ({ ...c, agrupado: g.hijosDe(c.id).length > 0 })));
+    });
   }, [fedId]);
   useEffect(() => { setPuntos(federacion?.palmares_puntos || {}); }, [federacion?.palmares_puntos]);
 
@@ -16141,7 +16172,12 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   const nPuestosDe = c => Math.max(0, ...datos.competiciones.filter(x => clavePalmares(x) === clavePalmares(c))
     .map(x => datos.entradas.filter(e => e.competicion_id === x.id).length),
     c.tipo === 'liga' ? participantes.filter(p => divisiones.find(d => d.nombre === c.nombre)?.id === p.division_id).length : 0,
-    c.tipo === 'fantasy' ? participantes.length : 0);
+    c.tipo === 'fantasy' || porPuestosDe(c) ? participantes.length : 0);
+  // ¿Puntos por puesto (1.º, 2.º…)? Torneos agrupados de la app o con todas sus entradas guardadas así.
+  const agrupadosApp = new Set(torneosApp.filter(t => t.agrupado).map(t => clavePalmares({ tipo: 'torneo', nombre: t.nombre })));
+  const porPuestosDe = c => c.tipo === 'torneo' && (agrupadosApp.has(clavePalmares(c))
+    || (() => { const ids = new Set(datos.competiciones.filter(x => clavePalmares(x) === clavePalmares(c)).map(x => x.id));
+                return torneoPorPuestos(c, datos.entradas.filter(e => ids.has(e.competicion_id))); })());
   const h3 = { fontSize:'.9rem', fontWeight:700, margin:'.2rem 0 .4rem' };
 
   return (
@@ -16165,7 +16201,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
           <div key={clavePalmares(c)} style={{marginBottom:'.7rem'}}>
             <div style={h3}>{PALMARES_ICONO[c.tipo]} {c.nombre}
               {c.nombre !== PALMARES_TIPOS[c.tipo] && <span style={{fontWeight:400, fontSize:'.74rem', color:'var(--texto2)'}}> · {PALMARES_TIPOS[c.tipo]}</span>}</div>
-            <TablaPuntosPalmares comp={c} tabla={puntos[clavePalmares(c)] || {}} nPuestos={nPuestosDe(c)}
+            <TablaPuntosPalmares comp={c} tabla={puntos[clavePalmares(c)] || {}} nPuestos={nPuestosDe(c)} porPuestos={porPuestosDe(c)}
                                  onChange={t => setPuntos(x => ({ ...x, [clavePalmares(c)]: t }))} />
           </div>
         ))}
@@ -16240,7 +16276,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                         {compAbiertas.has(c.id) && <>
                         {tablaEd && (
                           <div style={{background:'var(--fondo-sub)', borderRadius:8, padding:'.5rem', marginBottom:'.4rem'}}>
-                            <TablaPuntosPalmares comp={c} tabla={tablaEd} nPuestos={es.length}
+                            <TablaPuntosPalmares comp={c} tabla={tablaEd} nPuestos={es.length} porPuestos={porPuestosDe(c)}
                                                  onChange={tb => setTablaTemp(x => ({ ...x, [c.id]: tb }))} />
                             <div style={{display:'flex', gap:'.5rem', marginTop:'.4rem', flexWrap:'wrap'}}>
                               <button className="btn-ok" style={{padding:'.25rem .7rem', fontSize:'.8rem'}} onClick={() => guardarTablaTemporada(c, tablaEd)}>Guardar tabla de esta temporada</button>

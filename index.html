@@ -12846,56 +12846,6 @@ function sortearCruces(equipos, exentos) {
   for (let k = 0, p = 0, e = 0; k < total; k++) res.push(huecos.has(k) ? { local: exB[e++], visitante: null, exento: true } : pares[p++]);
   return res;
 }
-// Sorteo con condiciones, para clasificados de una fase de grupos.
-// `info` = { pid: { grupo, puesto } } (los equipos sin info no tienen
-// restricciones). cond.puestos: solo contra un equipo de otro puesto (con 2
-// por grupo, los primeros contra los segundos; el mejor clasificado juega en
-// casa). cond.mismoGrupo: nunca contra uno de su mismo grupo. Se sortea como
-// un sorteo de verdad (sale un equipo y luego su rival entre los posibles),
-// pero solo se admite un rival si con los que quedan aún se pueden formar
-// todas las parejas (así nunca se queda atascado al final).
-// Devuelve [{ local, visitante, exento, desc }] o null si no hay forma.
-function sortearCrucesCondicionado(equipos, exentos, info, cond) {
-  const vale = (a, b) => {
-    const A = info[a], B = info[b];
-    if (!A || !B) return true;
-    if (cond.mismoGrupo && A.grupo === B.grupo) return false;
-    if (cond.puestos && A.puesto === B.puesto) return false;
-    return true;
-  };
-  const memo = new Map();
-  const completable = lista => {
-    if (!lista.length) return true;
-    const k = [...lista].sort().join('|');
-    if (memo.has(k)) return memo.get(k);
-    const [a, ...resto] = lista;
-    const ok = resto.some((b, i) => vale(a, b) && completable(resto.filter((_, j) => j !== i)));
-    memo.set(k, ok);
-    return ok;
-  };
-  if (equipos.length % 2 || !completable(equipos)) return null;
-  let quedan = barajar(equipos);
-  const pares = [];
-  while (quedan.length) {
-    const a = quedan[0];
-    const resto = quedan.slice(1);
-    const b = barajar(resto).find(x => vale(a, x) && completable(resto.filter(y => y !== x)));
-    if (!b) return null;   // no debería pasar (se comprobó antes)
-    quedan = resto.filter(y => y !== b);
-    let [l, v] = [a, b];
-    if (cond.puestos && info[a] && info[b] && info[b].puesto < info[a].puesto) [l, v] = [b, a];
-    const etq = id => info[id] ? `${info[id].puesto}.º ${info[id].grupo}` : null;
-    pares.push({ local: l, visitante: v, exento: false, desc: etq(l) && etq(v) ? `${etq(l)} – ${etq(v)}` : (etq(l) || etq(v) || undefined) });
-  }
-  if (!exentos.length) return pares;
-  const total = pares.length + exentos.length;
-  const huecos = new Set(barajar([...Array(total).keys()]).slice(0, exentos.length));
-  const exB = barajar(exentos);
-  const res = [];
-  for (let k = 0, p = 0, e = 0; k < total; k++) res.push(huecos.has(k) ? { local: exB[e++], visitante: null, exento: true } : pares[p++]);
-  return res;
-}
-
 // Cruces desde una fase de grupos, con patrón: `grupos` = [{ nombre, ids }]
 // (ids = clasificación del grupo). n = 1: 1.º A – 1.º B, 1.º C – 1.º D…
 // n = 2: 1.º A – 2.º B y 1.º B – 2.º A en mitades distintas del cuadro, así
@@ -12911,6 +12861,414 @@ function crucesPorPatron(grupos, n) {
   const arriba = [], abajo = [];
   for (let g = 0; g < G; g += 2) { arriba.push(par(it(g, 0), it(g + 1, 1))); abajo.push(par(it(g + 1, 0), it(g, 1))); }
   return [...arriba, ...abajo];
+}
+
+// ── Sorteo con condiciones (común a cruces, grupos y suizo) ──
+// Todas las condiciones son obligatorias: un sorteo solo vale si las cumple
+// todas. Antes de sortear se comprueba que exista alguna solución y, al
+// sacar cada bola, solo se admite un destino si el resto aún tiene solución
+// (así el sorteo nunca se queda atascado y sigue siendo al azar).
+
+// Condiciones por defecto de un sorteo.
+const condSorteoInicial = () => ({
+  ranking: 'ninguno',   // ninguno | fantasy | filfa | grupo (puesto en la fase de grupos cargada)
+  jornadaF: null,       // jornada de corte de la Liga Fantástica (null = la última)
+  nBombos: 0,           // 0 = sin bombos
+  bombosManual: false, bombosMan: {},  // pid → nº de bombo (modo manual)
+  modoBombos: 'extremos', // cruces: extremos (1–último) | consecutivos (1–2, 3–4) | dentro (cada bombo entre sí) | libre
+  division: 'no',       // cruces: no | evitar | misma
+  mismoGrupo: false,    // sin rivales del mismo grupo de la fase anterior
+  puestos: false,       // sin rivales del mismo puesto de la fase anterior
+  cabezas: 'no',        // cuadro fijo: no | mitades | cuartos
+  localia: 'azar',      // azar | mejor (a partido único juega en casa; a ida y vuelta, la vuelta en casa)
+});
+
+const MODOS_BOMBOS = {
+  extremos: 'Bombo 1 contra el último, el 2 contra el penúltimo…',
+  consecutivos: 'Bombo 1 contra el 2, el 3 contra el 4…',
+  dentro: 'Cada bombo entre sí',
+  libre: 'Sin restricción (los bombos solo se muestran)',
+};
+
+// Pareja de bombo con la que se cruza el bombo k (1..nb) en cada modo.
+function bomboPareja(k, nb, modo) {
+  if (modo === 'extremos') return nb + 1 - k;
+  if (modo === 'consecutivos') return k % 2 ? (k + 1 <= nb ? k + 1 : k) : k - 1;
+  if (modo === 'dentro') return k;
+  return null; // libre
+}
+
+// Reparto por restos mayores: `total` unidades según los pesos (los
+// primeros ganan los empates). Devuelve un array de enteros.
+function repartoRestos(total, pesos) {
+  const suma = pesos.reduce((s, x) => s + x, 0) || 1;
+  const ideal = pesos.map(p => total * p / suma);
+  const base = ideal.map(Math.floor);
+  let falta = total - base.reduce((s, x) => s + x, 0);
+  ideal.map((x, i) => [x - base[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+    .forEach(([, i]) => { if (falta > 0) { base[i]++; falta--; } });
+  return base;
+}
+
+// Tamaño de cada bombo para `n` equipos ordenados por ranking. En los cruces
+// los bombos que se enfrentan tienen el mismo tamaño (y uno que juega entre
+// sí, par) para que el sorteo sea posible.
+function tamanosBombos(n, nb, modo, cruces) {
+  if (!cruces || modo === 'libre') return repartoRestos(n, Array(nb).fill(1));
+  const grupos = []; const visto = new Set();
+  for (let k = 1; k <= nb; k++) {
+    if (visto.has(k)) continue;
+    const p = bomboPareja(k, nb, modo);
+    grupos.push(p === k ? [k] : [k, p]); visto.add(k); visto.add(p);
+  }
+  // Partidos de cada grupo de bombos: una pareja de bombos aporta 1 partido
+  // por equipo de cada bombo; un bombo que juega entre sí, la mitad.
+  const partidos = repartoRestos(Math.floor(n / 2), grupos.map(g => g.length === 2 ? 1 : 0.5));
+  const tam = Array(nb).fill(0);
+  grupos.forEach((g, i) => { if (g.length === 2) { tam[g[0] - 1] = partidos[i]; tam[g[1] - 1] = partidos[i]; } else tam[g[0] - 1] = 2 * partidos[i]; });
+  return tam;
+}
+
+// Orden de los equipos según el ranking elegido (mejor primero). Los que no
+// aparecen en el ranking van al final, por nombre.
+function ordenRankingSorteo(ids, cond, datos, grupos, nombre) {
+  const pos = {};
+  if (cond.ranking === 'fantasy' && datos?.clas) {
+    const j = cond.jornadaF ?? datos.jornadas[datos.jornadas.length - 1];
+    const pts = {};
+    datos.clas.forEach(r => { if (r.jornada <= j) pts[r.participante_id] = (pts[r.participante_id] || 0) + Number(r.puntos_jornada); });
+    Object.keys(pts).sort((a, b) => pts[b] - pts[a] || nombre(a).localeCompare(nombre(b), 'es')).forEach((id, i) => { pos[id] = i; });
+  } else if (cond.ranking === 'filfa' && datos?.filfa) {
+    datos.filfa.forEach((id, i) => { pos[id] = i; });
+  } else if (cond.ranking === 'grupo' && grupos) {
+    // Por puesto en el grupo; a igual puesto, por orden de grupo.
+    grupos.forEach((g, gi) => g.ids.forEach((id, k) => { pos[id] = k * 1000 + gi; }));
+  } else return null;
+  return [...ids].sort((a, b) => (pos[a] ?? 1e9) - (pos[b] ?? 1e9) || nombre(a).localeCompare(nombre(b), 'es'));
+}
+
+// Información de cada equipo para el sorteo: { pid: { div, grupo, puestoG,
+// rank (1 = mejor; null sin ranking), bombo } }. `equipos` = los que juegan
+// (sin exentos): los bombos se reparten solo entre ellos.
+function infoSorteo({ sel, equipos, cond, datos, grupos, participantes, nombre, paraCruces = true }) {
+  const info = {};
+  sel.forEach(id => { info[id] = { div: participantes.find(p => p.id === id)?.division_id ?? null }; });
+  (grupos || []).forEach(g => g.ids.forEach((id, k) => { if (info[id]) { info[id].grupo = g.nombre; info[id].puestoG = k + 1; } }));
+  const orden = ordenRankingSorteo(sel, cond, datos, grupos, nombre);
+  if (orden) orden.forEach((id, i) => { info[id].rank = i + 1; });
+  const nb = Math.max(0, parseInt(cond.nBombos) || 0);
+  if (nb > 0) {
+    if (cond.bombosManual) {
+      equipos.forEach(id => { const b = parseInt(cond.bombosMan?.[id]); if (b >= 1 && b <= nb) info[id].bombo = b; });
+    } else if (orden) {
+      const jugando = orden.filter(id => equipos.includes(id));
+      const tam = tamanosBombos(jugando.length, nb, cond.modoBombos, paraCruces);
+      let k = 0;
+      tam.forEach((t, b) => { for (let i = 0; i < t && k < jugando.length; i++) info[jugando[k++]].bombo = b + 1; });
+    }
+  }
+  return info;
+}
+
+// Emparejamiento máximo en un grafo general (algoritmo de Edmonds, "blossom").
+// adj[v] = vecinos de v. Devuelve match[v] (−1 si v queda sin pareja).
+function emparejamientoMaximo(n, adj) {
+  const match = new Array(n).fill(-1), p = new Array(n), base = new Array(n), used = new Array(n), blossom = new Array(n);
+  const lca = (a, b) => {
+    const visto = new Array(n).fill(false);
+    for (;;) { a = base[a]; visto[a] = true; if (match[a] === -1) break; a = p[match[a]]; }
+    for (;;) { b = base[b]; if (visto[b]) return b; b = p[match[b]]; }
+  };
+  const marcar = (v, b, hijo) => {
+    while (base[v] !== b) { blossom[base[v]] = blossom[base[match[v]]] = true; p[v] = hijo; hijo = match[v]; v = p[match[v]]; }
+  };
+  const camino = raiz => {
+    used.fill(false); p.fill(-1);
+    for (let i = 0; i < n; i++) base[i] = i;
+    used[raiz] = true;
+    const q = [raiz];
+    for (let qh = 0; qh < q.length; qh++) {
+      const v = q[qh];
+      for (const to of adj[v]) {
+        if (base[v] === base[to] || match[v] === to) continue;
+        if (to === raiz || (match[to] !== -1 && p[match[to]] !== -1)) {
+          const cb = lca(v, to);
+          blossom.fill(false);
+          marcar(v, cb, to); marcar(to, cb, v);
+          for (let i = 0; i < n; i++) if (blossom[base[i]]) { base[i] = cb; if (!used[i]) { used[i] = true; q.push(i); } }
+        } else if (p[to] === -1) {
+          p[to] = v;
+          if (match[to] === -1) return to;
+          used[match[to]] = true; q.push(match[to]);
+        }
+      }
+    }
+    return -1;
+  };
+  for (let i = 0; i < n; i++) {
+    if (match[i] !== -1) continue;
+    let v = camino(i);
+    while (v !== -1) { const pv = p[v], ppv = match[pv]; match[v] = pv; match[pv] = v; v = ppv; }
+  }
+  return match;
+}
+// ¿Se pueden emparejar todos los de `lista` respetando vale(a, b)?
+function hayEmparejamientoPerfecto(lista, vale) {
+  const n = lista.length;
+  if (n % 2) return false;
+  if (!n) return true;
+  const adj = lista.map((a, i) => lista.map((b, j) => j).filter(j => j !== i && vale(a, lista[j])));
+  if (adj.some(x => !x.length)) return false;
+  return emparejamientoMaximo(n, adj).every(m => m !== -1);
+}
+
+// Cabezas de serie que hay que separar en el cuadro (2 o 4 mejores del ranking).
+const nCabezasSorteo = cond => cond.cabezas === 'cuartos' ? 4 : cond.cabezas === 'mitades' ? 2 : 0;
+
+// Reglas de cada condición para un cruce: [clave, texto, vale(A, B)].
+function reglasCruceSorteo(cond, info, cabezas) {
+  const nb = Math.max(0, parseInt(cond.nBombos) || 0);
+  const r = [];
+  if (cond.mismoGrupo) r.push(['mismoGrupo', 'sin rivales del mismo grupo', (A, B) => !A.grupo || !B.grupo || A.grupo !== B.grupo]);
+  if (cond.puestos) r.push(['puestos', 'sin rivales del mismo puesto de grupo', (A, B) => !A.puestoG || !B.puestoG || A.puestoG !== B.puestoG]);
+  if (cond.division === 'evitar') r.push(['division', 'sin rivales de la misma división', (A, B) => A.div == null || B.div == null || A.div !== B.div]);
+  if (cond.division === 'misma') r.push(['division', 'solo rivales de la misma división', (A, B) => A.div == null || B.div == null || A.div === B.div]);
+  if (nb > 0 && cond.modoBombos !== 'libre') r.push(['bombos', `bombos (${MODOS_BOMBOS[cond.modoBombos].toLowerCase()})`,
+    (A, B) => !A.bombo || !B.bombo || B.bombo === bomboPareja(A.bombo, nb, cond.modoBombos)]);
+  if (cabezas.size > 1) r.push(['cabezas', 'las cabezas de serie no se cruzan entre sí', (A, B) => !(A.cabeza && B.cabeza)]);
+  return r;
+}
+
+// Sorteo de cruces con condiciones. info = infoSorteo(...); opciones =
+// { idaVuelta, fijo }. Devuelve { pares: [{ local, visitante, exento, desc }] }
+// o { error, quitar: [textos de las condiciones que, quitándolas, lo harían posible] }.
+function sortearCrucesConCondiciones(equipos, exentos, info, cond, { idaVuelta = false, fijo = false } = {}) {
+  const todos = [...equipos, ...exentos];
+  const nCab = fijo ? nCabezasSorteo(cond) : 0;
+  const cabezas = new Set(nCab && todos.every(id => info[id]?.rank) ? [...todos].sort((a, b) => info[a].rank - info[b].rank).slice(0, nCab) : []);
+  const inf = id => ({ ...(info[id] || {}), cabeza: cabezas.has(id) });
+  const reglas = reglasCruceSorteo(cond, info, cabezas);
+  const valeCon = rs => (a, b) => { const A = inf(a), B = inf(b); return rs.every(([, , f]) => f(A, B)); };
+  const vale = valeCon(reglas);
+  if (equipos.length % 2) return { error: 'Número impar de equipos: marca un exento más o quita un equipo' };
+  if (!hayEmparejamientoPerfecto(equipos, vale)) {
+    const quitar = reglas.filter(([k]) => hayEmparejamientoPerfecto(equipos, valeCon(reglas.filter(([k2]) => k2 !== k)))).map(([, t]) => t);
+    return { error: 'Con estas condiciones no hay ningún emparejamiento posible.', quitar };
+  }
+  // Las bolas: sale un equipo y después su rival entre los posibles.
+  let quedan = barajar(equipos);
+  const pares = [];
+  while (quedan.length) {
+    const a = quedan[0], resto = quedan.slice(1);
+    const b = barajar(resto).find(x => vale(a, x) && hayEmparejamientoPerfecto(resto.filter(y => y !== x), vale));
+    if (!b) return { error: 'No se pudo completar el sorteo' }; // no debería pasar (se comprobó antes)
+    quedan = resto.filter(y => y !== b);
+    let [l, v] = [a, b];
+    if (cond.localia === 'mejor' && info[a]?.rank && info[b]?.rank) {
+      // A partido único el mejor juega en casa; a ida y vuelta, la vuelta (es el visitante del cruce).
+      const mejor = info[a].rank < info[b].rank ? a : b, peor = mejor === a ? b : a;
+      [l, v] = idaVuelta ? [peor, mejor] : [mejor, peor];
+    }
+    pares.push({ local: l, visitante: v, exento: false });
+  }
+  let res = [...pares, ...barajar(exentos).map(id => ({ local: id, visitante: null, exento: true }))];
+  if (nCab && cabezas.size === nCab) {
+    // Cuadro fijo: cada cabeza de serie en una mitad (o un cuarto) distinta;
+    // con cuartos, el 1.º y el 2.º además en mitades distintas.
+    const T = res.length;
+    if (T < nCab) return { error: `Hacen falta al menos ${nCab} cruces para separar las cabezas de serie en ${nCab === 4 ? 'cuartos' : 'mitades'}` };
+    const tamS = repartoRestos(T, Array(nCab).fill(1));
+    const secciones = tamS.map((t, i) => { const ini = tamS.slice(0, i).reduce((s, x) => s + x, 0); return Array.from({ length: t }, (_, k) => ini + k); });
+    let orden; // sección de cada cabeza (por ranking)
+    if (nCab === 2) orden = barajar([0, 1]);
+    else { const h1 = Math.random() < 0.5 ? 0 : 1; const q1 = 2 * h1 + (Math.random() < 0.5 ? 0 : 1); const q2 = 2 * (1 - h1) + (Math.random() < 0.5 ? 0 : 1);
+           orden = [q1, q2, ...barajar([0, 1, 2, 3].filter(q => q !== q1 && q !== q2))]; }
+    const huecos = new Array(T).fill(null), libres = new Set([...Array(T).keys()]);
+    const cabOrden = [...cabezas].sort((a, b) => info[a].rank - info[b].rank);
+    const usadas = new Set();
+    cabOrden.forEach((id, i) => {
+      const e = res.findIndex(x => x.local === id || x.visitante === id);
+      const pos = barajar(secciones[orden[i]].filter(p => libres.has(p)))[0];
+      huecos[pos] = res[e]; libres.delete(pos); usadas.add(e);
+    });
+    const otros = barajar(res.filter((_, i) => !usadas.has(i)));
+    [...libres].sort((a, b) => a - b).forEach((p, k) => { huecos[p] = otros[k]; });
+    res = huecos;
+  } else if (exentos.length) {
+    // Exentos en huecos al azar, sin cambiar el orden de salida de las parejas.
+    const exB = res.filter(x => x.exento), total = res.length;
+    const huecos = new Set(barajar([...Array(total).keys()]).slice(0, exB.length));
+    const out = [];
+    for (let k = 0, p = 0, e = 0; k < total; k++) out.push(huecos.has(k) ? exB[e++] : pares[p++]);
+    res = out;
+  }
+  return { pares: res, cabezas: [...cabezas] };
+}
+
+// Etiqueta de un equipo en el sorteo: "1.º Grupo A · B2 · #5" (lo que haya).
+function etiquetaSorteo(i, cond) {
+  if (!i) return '';
+  return [i.puestoG ? `${i.puestoG}.º ${i.grupo}` : null, i.bombo ? `B${i.bombo}` : null,
+          i.rank && cond.ranking !== 'grupo' ? `#${i.rank}` : null].filter(Boolean).join(' · ');
+}
+
+// Texto de las condiciones aplicadas (para el anuncio).
+function textoCondicionesSorteo(cond, { idaVuelta = false, fijo = false, nombreDiv } = {}) {
+  const nb = Math.max(0, parseInt(cond.nBombos) || 0);
+  const rk = { fantasy: `Liga Fantástica${cond.jornadaF ? ` (J${cond.jornadaF})` : ''}`, filfa: 'Liga FILFA', grupo: 'puesto en la fase de grupos' }[cond.ranking];
+  return [
+    rk && `ranking: ${rk}`,
+    nb > 0 && `${nb} bombos${cond.bombosManual ? ' (a mano)' : ''}${cond.modoBombos !== 'libre' ? `, ${MODOS_BOMBOS[cond.modoBombos].toLowerCase()}` : ''}`,
+    cond.division === 'evitar' && 'sin rivales de la misma división',
+    cond.division === 'misma' && 'solo rivales de la misma división',
+    cond.mismoGrupo && 'sin rivales del mismo grupo',
+    cond.puestos && 'sin rivales del mismo puesto de grupo',
+    fijo && cond.cabezas !== 'no' && `cabezas de serie separadas por ${cond.cabezas}`,
+    cond.localia === 'mejor' && rk && (idaVuelta ? 'el mejor clasificado juega la vuelta en casa' : 'el mejor clasificado juega en casa'),
+  ].filter(Boolean).join('; ');
+}
+
+// Datos para los rankings del sorteo (se leen solo cuando hacen falta):
+// { clas, jornadas, filfa: [pid en orden], divisiones } o { error }.
+async function cargarDatosSorteo(federacion, participantes) {
+  const vacio = { data: [], error: null };
+  const [clas, h2h, divs] = await Promise.all([
+    participantes.length ? leerPuntosFantasy(participantes) : vacio,
+    federacion?.h2h_habilitado ? obtenerTodasLasFilas(() => sb.from('h2h_partidos')
+      .select('id, jornada, division_id, local_id, visitante_id, pts_local, pts_visitante, fantasy_local, fantasy_visitante')
+      .eq('federacion_id', federacion.id).order('id')) : vacio,
+    sb.from('divisiones').select('id, nombre').order('id'),
+  ]);
+  const error = clas.error || h2h.error || divs.error;
+  if (error) return { error: error.message };
+  const jornadas = [...new Set((clas.data || []).map(r => r.jornada))].sort((a, b) => a - b);
+  // Liga FILFA combinada: los de 1.ª delante de los de 2.ª… (orden de las divisiones).
+  const ms = h2h.data || [], crit = criteriosDesempateH2H(federacion);
+  const divIds = (divs.data || []).map(d => d.id);
+  const filfa = [];
+  if (ms.length) {
+    divIds.forEach(d => {
+      const eq = participantes.filter(p => p.division_id === d);
+      if (eq.length) filfa.push(...clasificacionLigaPalmares(eq, ms.filter(m => m.division_id === d), crit).map(r => r.id));
+    });
+    const sinDiv = participantes.filter(p => !divIds.includes(p.division_id));
+    if (sinDiv.length) filfa.push(...clasificacionLigaPalmares(sinDiv, ms.filter(m => !divIds.includes(m.division_id)), crit).map(r => r.id));
+  }
+  return { clas: clas.data || [], jornadas, filfa, divisiones: divs.data || [] };
+}
+
+// Panel de condiciones del sorteo. setCond(f) recibe una función cond → cond.
+// datos = cargarDatosSorteo(…) | 'cargando' | null. info = infoSorteo(…).
+function PanelCondicionesSorteo({ cond, setCond, datos, federacion, hayGrupos, cuadroFijo, idaVuelta, equipos, info, nom, estilos }) {
+  const { inp } = estilos;
+  const sel = { ...inp, padding: '.2rem .35rem', fontSize: '.76rem', maxWidth: '100%' };
+  const fila = { display: 'flex', alignItems: 'center', gap: '.35rem', flexWrap: 'wrap' };
+  const aviso = { color: '#c77700', fontSize: '.74rem' };
+  const nb = Math.max(0, parseInt(cond.nBombos) || 0);
+  const set = (k, v) => setCond(c => ({ ...c, [k]: v }));
+  const conRanking = cond.ranking !== 'ninguno';
+  const listos = datos && datos !== 'cargando' && !datos.error;
+  const ultimaJ = listos ? datos.jornadas[datos.jornadas.length - 1] : null;
+  const porRank = (a, b) => (info[a]?.rank ?? 1e9) - (info[b]?.rank ?? 1e9) || nom(a).localeCompare(nom(b), 'es');
+  const sinBombo = nb > 0 ? equipos.filter(id => !info[id]?.bombo) : [];
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '.3rem', marginBottom: '.45rem', padding: '.4rem .5rem', borderRadius: 7, background: 'var(--fondo-sub)' }}>
+      <strong style={{ fontSize: '.78rem' }}>Condiciones del sorteo 🎲</strong>
+      <div style={fila}>
+        <span>Ranking:</span>
+        <select value={cond.ranking} onChange={e => set('ranking', e.target.value)} style={sel}>
+          <option value="ninguno">Ninguno</option>
+          <option value="fantasy">Liga Fantástica</option>
+          {federacion?.h2h_habilitado && <option value="filfa">Liga FILFA (1.ª división delante de 2.ª…)</option>}
+          {hayGrupos && <option value="grupo">Puesto en la fase de grupos</option>}
+        </select>
+        {cond.ranking === 'fantasy' && listos && datos.jornadas.length > 0 && <>
+          <span>a la jornada</span>
+          <select value={cond.jornadaF ?? ''} onChange={e => set('jornadaF', e.target.value ? Number(e.target.value) : null)} style={sel}>
+            <option value="">última (J{ultimaJ})</option>
+            {datos.jornadas.map(j => <option key={j} value={j}>J{j}</option>)}
+          </select>
+        </>}
+        {cond.ranking === 'fantasy' && listos && !datos.jornadas.length && <span style={aviso}>Aún no hay puntos.</span>}
+        {cond.ranking === 'filfa' && listos && !datos.filfa.length && <span style={aviso}>Aún no hay partidos de la Liga FILFA.</span>}
+        {datos === 'cargando' && <span style={{ color: 'var(--texto2)' }}>Cargando…</span>}
+        {datos?.error && <span style={{ color: '#dc3545' }}>Error: {datos.error}</span>}
+      </div>
+      <div style={fila}>
+        <span>Bombos:</span>
+        <input type="number" min="0" max="16" value={cond.nBombos} onChange={e => set('nBombos', e.target.value)}
+               style={{ ...sel, width: 50, textAlign: 'center' }} title="0 = sin bombos" />
+        {nb > 0 && <>
+          <select value={cond.modoBombos} onChange={e => set('modoBombos', e.target.value)} style={sel}>
+            {Object.entries(MODOS_BOMBOS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+          </select>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '.25rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={!!cond.bombosManual} onChange={() => set('bombosManual', !cond.bombosManual)} /> a mano
+          </label>
+        </>}
+        {nb > 0 && !cond.bombosManual && !conRanking && <span style={aviso}>Elige un ranking para repartirlos (o asígnalos a mano).</span>}
+      </div>
+      {nb > 0 && cond.bombosManual && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '.25rem .6rem' }}>
+          {[...equipos].sort(porRank).map(id => (
+            <label key={id} style={{ display: 'flex', alignItems: 'center', gap: '.2rem', fontSize: '.74rem' }}>
+              {nom(id)}
+              <select value={cond.bombosMan?.[id] ?? ''} style={{ ...sel, padding: '.05rem .2rem' }}
+                      onChange={e => setCond(c => ({ ...c, bombosMan: { ...c.bombosMan, [id]: e.target.value } }))}>
+                <option value="">—</option>
+                {Array.from({ length: nb }, (_, b) => <option key={b} value={b + 1}>B{b + 1}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
+      )}
+      {nb > 0 && (conRanking || cond.bombosManual) && equipos.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '.1rem', fontSize: '.74rem' }}>
+          {Array.from({ length: nb }, (_, b) => b + 1).map(b => {
+            const ids = equipos.filter(id => info[id]?.bombo === b).sort(porRank);
+            return <div key={b}><strong>Bombo {b}</strong> ({ids.length}): {ids.map(nom).join(', ') || '—'}</div>;
+          })}
+          {sinBombo.length > 0 && <div style={aviso}>Sin bombo (sin restricción de bombo): {sinBombo.map(nom).join(', ')}</div>}
+        </div>
+      )}
+      <div style={fila}>
+        <span>División:</span>
+        <select value={cond.division} onChange={e => set('division', e.target.value)} style={sel}>
+          <option value="no">Sin condición</option>
+          <option value="evitar">No se cruzan equipos de la misma división</option>
+          <option value="misma">Solo se cruzan equipos de la misma división</option>
+        </select>
+      </div>
+      {hayGrupos && [['mismoGrupo', 'Sin rivales del mismo grupo'], ['puestos', 'Sin rivales del mismo puesto (un 1.º no se cruza con otro 1.º…)']].map(([k, t]) => (
+        <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '.35rem', cursor: 'pointer' }}>
+          <input type="checkbox" checked={!!cond[k]} onChange={() => set(k, !cond[k])} /> {t}
+        </label>
+      ))}
+      {cuadroFijo && (
+        <div style={fila}>
+          <span>Cabezas de serie:</span>
+          <select value={cond.cabezas} disabled={!conRanking} onChange={e => set('cabezas', e.target.value)} style={sel}>
+            <option value="no">No</option>
+            <option value="mitades">1.º y 2.º en mitades distintas del cuadro</option>
+            <option value="cuartos">1.º a 4.º en cuartos distintos (1.º y 2.º en mitades distintas)</option>
+          </select>
+          {!conRanking && <span style={aviso}>Necesita un ranking.</span>}
+        </div>
+      )}
+      <div style={fila}>
+        <span>Localía:</span>
+        <select value={cond.localia} disabled={!conRanking} onChange={e => set('localia', e.target.value)} style={sel}>
+          <option value="azar">{idaVuelta ? 'Al azar (la primera bola juega la ida en casa)' : 'Al azar (la primera bola juega en casa)'}</option>
+          <option value="mejor">{idaVuelta ? 'El mejor clasificado juega la vuelta en casa' : 'El mejor clasificado juega en casa'}</option>
+        </select>
+        {!conRanking && <span style={aviso}>Necesita un ranking.</span>}
+      </div>
+      <span style={{ fontSize: '.72rem', color: 'var(--texto2)' }}>
+        Todas las condiciones son obligatorias; los equipos sin ese dato (sin división, sin grupo…) no tienen esa restricción y, en el ranking, van al final.
+        El sorteo nunca se queda atascado: solo admite un rival si los demás aún pueden emparejarse.
+      </span>
+    </div>
+  );
 }
 
 // Sorteo de grupos: las bolas salen al azar y se reparten por turnos
@@ -14605,8 +14963,18 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     .map(c => perdedorCruce(c, resultadoCruce(c, partidos, fase).ganador)).filter(Boolean);
   const equiposFuente = r => { const fu = r > 1 && fuenteRonda(fase, r); return !fu ? [] : fu.toma === 'perdedores' ? perdedoresDe(fu.de) : ganadoresDe(fu.de); };
   const abrirSorteo = r => setSorteo({ r, sel: equiposFuente(r), exentos: [], preview: null, patron: false,
-                                       faseG: fasesGrupos[fasesGrupos.length - 1]?.id ?? '', n: 2, grupos: null, aviso: '',
-                                       cond: { puestos: false, mismoGrupo: false } });
+                                       faseG: fasesGrupos[fasesGrupos.length - 1]?.id ?? '', n: 2, grupos: null, aviso: '', error: '',
+                                       gruposFase: null, nGrupo: {}, cond: condSorteoInicial() });
+  // Datos de los rankings (Liga Fantástica / FILFA y divisiones): solo si alguna condición los usa.
+  const [datosSorteo, setDatosSorteo] = useState(null);
+  const necesitaDatos = !!sorteo && (['fantasy', 'filfa'].includes(sorteo.cond?.ranking) || sorteo.cond?.division !== 'no');
+  useEffect(() => {
+    if (!necesitaDatos || (datosSorteo && !datosSorteo.error)) return;
+    setDatosSorteo('cargando');
+    cargarDatosSorteo(federacion, participantes).then(setDatosSorteo);
+  }, [necesitaDatos]);
+  const datosOk = datosSorteo && datosSorteo !== 'cargando' && !datosSorteo.error ? datosSorteo : null;
+  const nombreDiv = id => datosOk?.divisiones.find(d => d.id === id)?.nombre || (id != null ? `División ${id}` : '');
   const togSel = id => setSorteo(s => s.sel.includes(id)
     ? { ...s, sel: s.sel.filter(x => x !== id), exentos: s.exentos.filter(x => x !== id), preview: null }
     : { ...s, sel: [...s.sel, id], preview: null });
@@ -14645,13 +15013,27 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     const lg = await leerGruposFase(fg);
     setBusy(false);
     if (lg.error) { flash(lg.error); return; }
-    const grupos = lg.grupos.map(g => ({ nombre: g.nombre, ids: g.pids.slice(0, n) }));
-    const sinTerminar = lg.sinTerminar;
-    const patron = crucesPorPatron(grupos, n);
-    setSorteo(s => ({ ...s, sel: grupos.flatMap(g => g.ids), exentos: [], grupos, n, preview: patron, patron: !!patron,
-      aviso: [sinTerminar ? `${fg.nombre} no ha terminado: la clasificación aún puede cambiar.` : '',
-              patron ? `Cruces según la clasificación (patrón ${n === 1 ? '1.º A – 1.º B' : '1.º A – 2.º B, en mitades distintas del cuadro'}). También puedes sortearlos al azar.`
-                     : `Sin patrón para ${grupos.length} grupos y ${n} clasificados por grupo: sortéalos al azar o edita los cruces después.`].filter(Boolean).join(' ') }));
+    // Clasificados de cada grupo: en los grupos más pequeños, tantos menos como
+    // equipos les falten (4 grupos de 4 y 2 de 3 con n = 3: 3 y 2). Editable por grupo.
+    const tamMax = Math.max(...lg.grupos.map(g => g.pids.length));
+    const nGrupo = Object.fromEntries(lg.grupos.map(g => [g.nombre, Math.max(1, Math.min(g.pids.length, n - (tamMax - g.pids.length)))]));
+    setSorteo(s => conClasificados({ ...s, sel: [], exentos: [], grupos: null, gruposFase: lg.grupos, faseGNombre: fg.nombre, sinTerminar: lg.sinTerminar, n,
+                                     cond: s.cond.ranking === 'ninguno' ? { ...s.cond, ranking: 'grupo' } : s.cond }, nGrupo));
+  };
+  // Nº de clasificados por grupo si es el mismo en todos (si no, null).
+  const nUniforme = gs => { const ns = new Set((gs || []).map(g => g.ids.length)); return ns.size === 1 ? [...ns][0] : null; };
+  // Aplica los clasificados de cada grupo (nGrupo: nombre → nº) a la selección.
+  const conClasificados = (s, nGrupo) => {
+    const grupos = s.gruposFase.map(g => ({ nombre: g.nombre, ids: g.pids.slice(0, Math.max(0, parseInt(nGrupo[g.nombre]) || 0)) }));
+    const antes = new Set((s.grupos || []).flatMap(g => g.ids));
+    const nU = nUniforme(grupos);
+    const patron = nU ? crucesPorPatron(grupos, nU) : null;
+    const reparto = grupos.map(g => `${g.ids.length} de ${g.nombre}`).join(', ');
+    return { ...s, nGrupo, grupos, sel: [...s.sel.filter(id => !antes.has(id)), ...grupos.flatMap(g => g.ids)],
+             exentos: s.exentos.filter(id => !antes.has(id)), preview: patron, patron: !!patron, error: '',
+             aviso: [s.sinTerminar ? `${s.faseGNombre} no ha terminado: la clasificación aún puede cambiar.` : '',
+                     patron ? `Cruces según la clasificación (patrón ${nU === 1 ? '1.º A – 1.º B' : '1.º A – 2.º B, en mitades distintas del cuadro'}). También puedes sortearlos.`
+                            : `Clasificados: ${reparto}. Sin patrón fijo: sortéalos con las condiciones que quieras o edita los cruces después.`].filter(Boolean).join(' ') };
   };
   // Eliminados de una competición o fase (de este u otro torneo; p. ej. para
   // un torneo de consolación): perdedores de una ronda de una eliminatoria o,
@@ -14710,30 +15092,44 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                       aviso: `${aviso} Añadidos ${nuevos} a la selección.` }));
   };
 
-  // Grupo y puesto de cada clasificado cargado (para las condiciones del sorteo).
-  const infoClasificados = s => {
-    const info = {};
-    (s.grupos || []).forEach(g => g.ids.forEach((id, k) => { info[id] = { grupo: g.nombre, puesto: k + 1 }; }));
-    return info;
-  };
-  const condActivas = s => !!s.grupos && (s.cond?.puestos || s.cond?.mismoGrupo);
+  // Datos de cada equipo para las condiciones (división, grupo, ranking, bombo).
+  const jueganSorteo = s => s.sel.filter(id => !s.exentos.includes(id));
+  const infoDe = s => infoSorteo({ sel: s.sel, equipos: jueganSorteo(s), cond: s.cond, datos: datosOk, grupos: s.grupos, participantes, nombre: nom });
+  const idaVueltaR = r => rondaElim(fase, r)?.formato === 'ida_vuelta';
+  const cuadroFijoR = r => fase.cuadro === 'fijo' && r === 1;
+  const setCondSorteo = f => setSorteo(x => ({ ...x, cond: f(x.cond), preview: x.patron ? x.preview : null, error: '' }));
   const sortear = () => {
-    const equipos = sorteo.sel.filter(id => !sorteo.exentos.includes(id));
-    if (equipos.length < 2) { flash('Error: elige al menos dos equipos que jueguen'); return; }
-    if (equipos.length % 2) { flash('Error: número impar de equipos: marca un exento más o quita un equipo'); return; }
-    if (condActivas(sorteo)) {
-      const res = sortearCrucesCondicionado(equipos, sorteo.exentos, infoClasificados(sorteo), sorteo.cond);
-      if (!res) { flash('Error: con estas condiciones no hay ningún emparejamiento posible (revisa los equipos, los exentos o las condiciones)'); return; }
-      setSorteo(s => ({ ...s, preview: res, patron: false }));
+    const equipos = jueganSorteo(sorteo), c = sorteo.cond;
+    const fallo = t => setSorteo(s => ({ ...s, preview: null, error: t }));
+    if (equipos.length < 2) { fallo('Elige al menos dos equipos que jueguen.'); return; }
+    const conRanking = c.ranking !== 'ninguno';
+    if (!conRanking && ((parseInt(c.nBombos) > 0 && !c.bombosManual) || (cuadroFijoR(sorteo.r) && c.cabezas !== 'no') || c.localia === 'mejor')) {
+      fallo('Los bombos automáticos, las cabezas de serie y la localía del mejor clasificado necesitan un ranking.'); return;
+    }
+    if (necesitaDatos && !datosOk) { fallo(datosSorteo?.error ? `No se pudieron leer los datos: ${datosSorteo.error}` : 'Cargando los datos del ranking; prueba de nuevo en un momento.'); return; }
+    const info = infoDe(sorteo);
+    const res = sortearCrucesConCondiciones(equipos, sorteo.exentos, info, c, { idaVuelta: idaVueltaR(sorteo.r), fijo: cuadroFijoR(sorteo.r) });
+    if (res.error) {
+      fallo(res.error + (res.quitar?.length ? ` Sería posible quitando: ${res.quitar.join(', o ')}.`
+        : res.quitar ? ' Ninguna condición sola lo impide: revisa los equipos, los exentos o la combinación de condiciones.' : ''));
       return;
     }
-    setSorteo(s => ({ ...s, preview: sortearCruces(equipos, s.exentos), patron: false }));
+    const etq = id => [etiquetaSorteo(info[id], c), c.division !== 'no' && info[id]?.div != null ? nombreDiv(info[id].div) : null,
+                       res.cabezas.includes(id) ? 'cabeza de serie' : null].filter(Boolean).join(' · ');
+    const preview = res.pares.map(x => {
+      const d = x.exento ? etq(x.local) : [etq(x.local), etq(x.visitante)].some(Boolean) ? `${etq(x.local) || '—'} – ${etq(x.visitante) || '—'}` : '';
+      return { ...x, desc: d || undefined };
+    });
+    setSorteo(s => ({ ...s, preview, patron: false, error: '' }));
   };
   const confirmarSorteo = async () => {
     const { r, preview, patron } = sorteo;
-    const txtCond = !patron && condActivas(sorteo)
-      ? [sorteo.cond.puestos && (parseInt(sorteo.n) === 2 ? 'los primeros contra los segundos' : 'cada equipo contra uno de otro puesto'),
-         sorteo.cond.mismoGrupo && 'sin rivales del mismo grupo'].filter(Boolean).join(' y ') : '';
+    const condTxt = { ...sorteo.cond, jornadaF: sorteo.cond.jornadaF ?? datosOk?.jornadas.slice(-1)[0] ?? null };
+    const txtCond = !patron ? textoCondicionesSorteo(condTxt, { idaVuelta: idaVueltaR(r), fijo: cuadroFijoR(r) }) : '';
+    const nbS = Math.max(0, parseInt(sorteo.cond.nBombos) || 0);
+    const infoB = !patron && nbS > 0 ? infoDe(sorteo) : null;
+    const txtBombos = infoB ? Array.from({ length: nbS }, (_, b) => b + 1)
+      .map(b => `Bombo ${b}: ${jueganSorteo(sorteo).filter(id => infoB[id]?.bombo === b).map(nom).join(', ') || '—'}`).join('\n') : '';
     const ronda = rondaElim(fase, r);
     setBusy(true);
     // Los cruces vacíos que hubiera en la ronda se sustituyen.
@@ -14761,12 +15157,12 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     // Un solo anuncio con el orden (ficticio) en que salen las bolas.
     let bola = 0;
     const lineas = preview.map((x, i) => {
-      if (x.exento) return `Cruce ${i + 1}: ${nom(x.local)}, exento.`;
+      if (x.exento) return `Cruce ${i + 1}: ${nom(x.local)}, exento${x.desc ? ` (${x.desc})` : ''}.`;
       if (patron) return `Cruce ${i + 1}: ${nom(x.local)} – ${nom(x.visitante)} (${x.desc}).`;
       const b1 = ++bola, b2 = ++bola;
       return `Cruce ${i + 1}: ${b1}.ª bola, ${nom(x.local)}; ${b2}.ª bola, ${nom(x.visitante)} → ${nom(x.local)} – ${nom(x.visitante)}${x.desc ? ` (${x.desc})` : ''}.`;
     });
-    publicar(fedId, 'admin', `${patron ? '📋 Cruces' : '🎲 Sorteo'} — ${compNombre} · ${ronda?.nombre || `Ronda ${r}`}${patron ? ' según la clasificación' : ''}${txtCond ? ` (condiciones: ${txtCond})` : ''}\n${lineas.join('\n')}`, actorNombre);
+    publicar(fedId, 'admin', `${patron ? '📋 Cruces' : '🎲 Sorteo'} — ${compNombre} · ${ronda?.nombre || `Ronda ${r}`}${patron ? ' según la clasificación' : ''}${txtCond ? ` (condiciones: ${txtCond})` : ''}\n${txtBombos ? txtBombos + '\n' : ''}${lineas.join('\n')}`, actorNombre);
     setSorteo(null);
     setBusy(false);
     flash(`${ronda?.nombre || 'Ronda'}: ${preview.length} cruces creados`);
@@ -14777,7 +15173,8 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     const chip = (on, extra = {}) => ({ display:'inline-flex', alignItems:'center', gap:'.3rem', padding:'.15rem .45rem', borderRadius:10, fontSize:'.76rem',
       border:`1.5px solid ${on ? 'var(--verde)' : 'var(--borde)'}`, background: on ? 'rgba(40,167,69,.1)' : 'var(--fondo-alt)', cursor:'pointer', ...extra });
     const ordenados = [...participantes].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-    const hayPatron = s.grupos && crucesPorPatron(s.grupos, s.n);
+    const nU = nUniforme(s.grupos);
+    const hayPatron = s.grupos && nU && crucesPorPatron(s.grupos, nU);
     return (
       <div style={{border:'1.5px dashed var(--borde)', borderRadius:8, padding:'.55rem', margin:'.3rem 0 .5rem', background:'var(--fondo-alt)', fontSize:'.8rem'}}>
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.4rem'}}>
@@ -14798,6 +15195,20 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                    style={{...inp, width:48, textAlign:'center', padding:'.22rem .3rem'}} />
             <span>primeros de cada grupo</span>
             <button disabled={busy} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarClasificados}>Cargar</button>
+          </div>
+        )}
+        {s.gruposFase && (
+          <div style={{display:'flex', gap:'.3rem .7rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.45rem'}}
+               title="Clasificados de cada grupo (por ejemplo, menos en los grupos con menos equipos)">
+            <span>Pasan de cada grupo:</span>
+            {s.gruposFase.map(g => (
+              <label key={g.nombre} style={{display:'flex', alignItems:'center', gap:'.2rem'}}>
+                {g.nombre} <span style={{color:'var(--texto2)'}}>({g.pids.length} eq.)</span>
+                <input type="number" min="0" max={g.pids.length} value={s.nGrupo[g.nombre] ?? ''}
+                       onChange={e => { const v = e.target.value; setSorteo(x => conClasificados(x, { ...x.nGrupo, [g.nombre]: v })); }}
+                       style={{...inp, width:44, textAlign:'center', padding:'.15rem .25rem'}} />
+              </label>
+            ))}
           </div>
         )}
         {(() => {
@@ -14846,26 +15257,14 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
           })}
         </div>
         {s.aviso && <div style={{color:'var(--texto2)', marginBottom:'.4rem'}}>{s.aviso}</div>}
-        {s.grupos && (
-          <div style={{display:'flex', flexDirection:'column', gap:'.25rem', marginBottom:'.45rem', padding:'.4rem .5rem', borderRadius:7, background:'var(--fondo-sub)'}}>
-            <strong style={{fontSize:'.78rem'}}>Condiciones del sorteo 🎲</strong>
-            {[['puestos', parseInt(s.n) === 2 ? 'Los primeros solo se cruzan con los segundos (el primero juega en casa)' : 'Cada equipo solo se cruza con uno de otro puesto (el mejor clasificado juega en casa)'],
-              ['mismoGrupo', 'Sin rivales del mismo grupo']].map(([k, t]) => (
-              <label key={k} style={{display:'flex', alignItems:'center', gap:'.35rem', cursor:'pointer'}}>
-                <input type="checkbox" checked={!!s.cond?.[k]}
-                       onChange={() => setSorteo(x => ({ ...x, cond: { ...x.cond, [k]: !x.cond?.[k] }, preview: x.patron ? x.preview : null }))} />
-                {t}
-              </label>
-            ))}
-            <span style={{fontSize:'.72rem', color:'var(--texto2)'}}>
-              Solo afectan a los clasificados cargados (los equipos añadidos a mano no tienen restricciones). El sorteo nunca se queda atascado: solo admite un rival si los demás aún pueden emparejarse.
-            </span>
-          </div>
-        )}
+        <PanelCondicionesSorteo cond={s.cond} setCond={setCondSorteo} datos={datosSorteo} federacion={federacion}
+                                hayGrupos={!!s.grupos} cuadroFijo={cuadroFijoR(r)} idaVuelta={idaVueltaR(r)}
+                                equipos={jueganSorteo(s)} info={infoDe(s)} nom={nom} estilos={estilos} />
+        {s.error && <div style={{color:'#dc3545', marginBottom:'.4rem', fontWeight:600}}>{s.error}</div>}
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center'}}>
           <button disabled={busy} style={{...sBtn, fontWeight:700}} onClick={sortear}>🎲 {s.preview && !s.patron ? 'Repetir sorteo' : 'Sortear'}</button>
           {hayPatron && !s.patron && (
-            <button style={sBtn} onClick={() => setSorteo(x => ({ ...x, preview: crucesPorPatron(x.grupos, x.n), patron: true, exentos: [] }))}>📋 Usar el patrón</button>
+            <button style={sBtn} onClick={() => setSorteo(x => ({ ...x, preview: crucesPorPatron(x.grupos, nUniforme(x.grupos)), patron: true, exentos: [], error: '' }))}>📋 Usar el patrón</button>
           )}
           <button style={{...sBtn, marginLeft:'auto'}} onClick={() => setSorteo(null)}>Cancelar</button>
         </div>

@@ -13566,6 +13566,45 @@ function calendarioSuizoPrevio(equipos, nRondas) {
   });
 }
 
+// Ronda del suizo con condiciones (bombos, división, localía): reutiliza el
+// sorteo de cruces. Con nº impar descansa uno al azar (de los que permiten
+// emparejar al resto). Devuelve { pares: [[l, v]], descansa } o { error, quitar }.
+function rondaSuizaCondicionada(equipos, info, cond) {
+  let ultimo = null;
+  for (const d of equipos.length % 2 ? barajar(equipos) : [null]) {
+    const r = sortearCrucesConCondiciones(equipos.filter(x => x !== d), [], info, cond, {});
+    if (!r.error) return { pares: r.pares.map(x => [x.local, x.visitante]), descansa: d };
+    ultimo = r;
+  }
+  return ultimo;
+}
+// Sorteo previo con la ronda 1 condicionada: el resto de rondas, al azar sin
+// repetir rival ni descansar dos veces (se reintenta si se queda sin salida).
+function calendarioSuizoCondicionado(equipos, nRondas, info, cond) {
+  for (let intento = 0; intento < 200; intento++) {
+    const r1 = rondaSuizaCondicionada(equipos, info, cond);
+    if (r1.error) return r1;
+    const ms = [];
+    const anotar = (ronda, pares, descansa) => {
+      pares.forEach(([l, v]) => ms.push({ ronda, participante_local_id: l, participante_visitante_id: v }));
+      if (descansa) ms.push({ ronda, participante_local_id: descansa, participante_visitante_id: null });
+    };
+    anotar(1, r1.pares, r1.descansa);
+    const rondas = [{ ronda: 1, pares: r1.pares, descansa: r1.descansa }];
+    let ok = true;
+    for (let r = 2; r <= nRondas && ok; r++) {
+      const hist = historialSuizo(ms);
+      const em = emparejarSuizo(barajar(equipos), hist);
+      if (!em) { ok = false; break; }
+      const pares = asignarLocaliaSuizo(em.pares, { ...hist.enCasa });
+      anotar(r, pares, em.descansa);
+      rondas.push({ ronda: r, pares, descansa: em.descansa });
+    }
+    if (ok) return rondas;
+  }
+  return { error: 'Con esa ronda 1 no se encontró un calendario sin repetir rival; repite el sorteo o reduce las rondas.' };
+}
+
 // Panel del sorteo de una fase de grupos. onConfirmar(sorteo, generarCalendario).
 // fasesAnt = otras fases de grupos (para el grupo anterior y su ranking).
 function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estilos, fasesAnt = [], onConfirmar, onCancelar }) {
@@ -15852,6 +15891,20 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
   const [jNueva, setJNueva] = useState('');
   const [jRonda, setJRonda] = useState({});
   useEffect(() => { setRondasTxt(String(nR)); setPreview(null); setSelEq(null); }, [fase.id, nR]);
+  // Condiciones del sorteo de la ronda 1 (bombos, división, localía).
+  const [condS, setCondS] = useState(condSorteoInicial);
+  const [errorS, setErrorS] = useState('');
+  const [datosS, setDatosS] = useState(null);
+  const necesitaDatosS = ultima === 0 && (['fantasy', 'filfa'].includes(condS.ranking) || condS.division !== 'no');
+  useEffect(() => {
+    if (!necesitaDatosS || (datosS && !datosS.error)) return;
+    setDatosS('cargando');
+    cargarDatosSorteo(federacion, participantes).then(setDatosS);
+  }, [necesitaDatosS]);
+  const datosSOk = datosS && datosS !== 'cargando' && !datosS.error ? datosS : null;
+  const infoS = infoSorteo({ sel: equipos, equipos, cond: condS, datos: datosSOk, grupos: null, participantes, nombre: nom });
+  const condSActivas = (parseInt(condS.nBombos) || 0) > 0 || condS.division !== 'no' || condS.localia === 'mejor';
+  const setCondSorteoS = f => { setCondS(f); setPreview(null); setErrorS(''); };
 
   const guardarFase = async cambios => {
     const { error } = await sb.from('fases_competicion').update(cambios).eq('id', fase.id);
@@ -15882,6 +15935,22 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
   const generar = () => {
     if (equipos.length < 2) { flash('Error: elige primero los equipos'); return; }
     if (nR > maxRondasSuizo(equipos.length)) { flash(`Error: con ${equipos.length} equipos caben como mucho ${maxRondasSuizo(equipos.length)} rondas`); return; }
+    setErrorS('');
+    if (ultima === 0 && condSActivas) {
+      if (condS.ranking === 'ninguno' && (((parseInt(condS.nBombos) || 0) > 0 && !condS.bombosManual) || condS.localia === 'mejor')) {
+        setErrorS('Los bombos automáticos y la localía del mejor clasificado necesitan un ranking.'); return;
+      }
+      if (necesitaDatosS && !datosSOk) { setErrorS(datosS?.error ? `No se pudieron leer los datos: ${datosS.error}` : 'Cargando los datos del ranking; prueba de nuevo en un momento.'); return; }
+      const r = modo === 'previo' ? calendarioSuizoCondicionado(equipos, nR, infoS, condS) : rondaSuizaCondicionada(equipos, infoS, condS);
+      if (r.error) {
+        setPreview(null);
+        setErrorS(r.error + (r.quitar?.length ? ` Sería posible quitando: ${r.quitar.join(', o ')}.` : ''));
+        return;
+      }
+      const condiciones = textoCondicionesSorteo({ ...condS, jornadaF: condS.jornadaF ?? datosSOk?.jornadas.slice(-1)[0] ?? null });
+      setPreview((modo === 'previo' ? r : [{ ronda: 1, ...r }]).map((x, i) => i === 0 ? { ...x, condiciones } : x));
+      return;
+    }
     if (modo === 'previo') { setPreview(calendarioSuizoPrevio(equipos, nR)); return; }
     // Ronda 1 al azar; después, por la clasificación actual (empates al azar).
     const orden = siguiente === 1 ? barajar(equipos)
@@ -15914,7 +15983,8 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
     });
     const titulo = modo === 'previo' ? `🎲 Sorteo del calendario (formato suizo, ${preview.length} rondas)`
       : siguiente === 1 ? '🎲 Sorteo de la ronda 1 (formato suizo)' : `Ronda ${siguiente} (formato suizo): emparejamientos por clasificación`;
-    publicar(fedId, 'admin', `${titulo} — ${compNombre} · ${fase.nombre}\n${lineas.join('\n')}`, actorNombre);
+    const condTxt = preview[0]?.condiciones ? ` (ronda 1 con condiciones: ${preview[0].condiciones})` : '';
+    publicar(fedId, 'admin', `${titulo} — ${compNombre} · ${fase.nombre}${condTxt}\n${lineas.join('\n')}`, actorNombre);
     if (jornada) resolverQuinielaJornada(federacion, jornada);
     setPreview(null); setJNueva('');
     flash(modo === 'previo' ? 'Calendario creado' : `Ronda ${siguiente} creada`);
@@ -16023,6 +16093,12 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
     {/* Generar */}
     {equipos.length >= 2 && (puedeGenerar || preview) && (
       <div style={{border:'1.5px dashed var(--borde)', borderRadius:8, padding:'.55rem', marginBottom:'.75rem', background:'var(--fondo-alt)', fontSize:'.8rem'}}>
+        {ultima === 0 && <>
+          <PanelCondicionesSorteo cond={condS} setCond={setCondSorteoS} datos={datosS} federacion={federacion}
+                                  hayGrupos={false} cuadroFijo={false} idaVuelta={false} equipos={equipos} info={infoS} nom={nom} estilos={estilos} />
+          {modo === 'previo' && condSActivas && <div style={{fontSize:'.72rem', color:'var(--texto2)', margin:'-.2rem 0 .45rem'}}>Las condiciones se aplican a la ronda 1; el resto de rondas se sortean al azar sin repetir rival.</div>}
+          {errorS && <div style={{color:'#dc3545', marginBottom:'.4rem', fontWeight:600}}>{errorS}</div>}
+        </>}
         <div style={{display:'flex', gap:'.4rem', flexWrap:'wrap', alignItems:'center'}}>
           <button disabled={busy} style={{...sBtn, fontWeight:700}} onClick={generar}>
             🎲 {preview ? 'Repetir' : modo === 'previo' ? `Sortear el calendario (${nR} rondas)` : siguiente === 1 ? 'Sortear la ronda 1' : `Emparejar la ronda ${siguiente}`}
@@ -16033,7 +16109,10 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
           <div style={{marginTop:'.45rem', borderTop:'1px solid var(--borde)', paddingTop:'.4rem'}}>
             {preview.map(r => (
               <div key={r.ronda} style={{marginBottom:'.3rem'}}>
-                <strong>Ronda {r.ronda}:</strong> {r.pares.map(([l, v]) => `${nom(l)} – ${nom(v)}`).join(' · ')}
+                <strong>Ronda {r.ronda}:</strong> {r.pares.map(([l, v]) => {
+                  const et = id => r.condiciones && etiquetaSorteo(infoS[id], condS) ? ` (${etiquetaSorteo(infoS[id], condS)})` : '';
+                  return `${nom(l)}${et(l)} – ${nom(v)}${et(v)}`;
+                }).join(' · ')}
                 {r.descansa && <em style={{color:'var(--texto2)'}}> · descansa {nom(r.descansa)}</em>}
               </div>
             ))}

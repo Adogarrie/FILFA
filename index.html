@@ -696,8 +696,10 @@ function Plantilla({ participanteId, participanteNombre, federacion, isAdmin, mi
       partIds.length ? sb.from('fichajes_pendientes').select('jugador_id').in('participante_id', partIds) : Promise.resolve({ data: [] }),
     ]);
     const ocupados = new Set([...(enPl||[]).map(r => r.jugador_id), ...(enFp||[]).map(r => r.jugador_id)]);
-    const { data: jugs } = await sb.from('jugadores').select('id,nombre,equipo,posicion,valor_mercado').eq('activo', true).eq('baja', false).order('posicion').order('nombre');
-    setJugadoresLibres((jugs || []).filter(jg => !ocupados.has(jg.id)));
+    const { data: cat } = await cargarCatalogoJugadores();
+    const jugs = jugadoresDelMercado(cat)
+      .sort((a, b) => POS_ORDEN[a.posicion] - POS_ORDEN[b.posicion] || a.nombre.localeCompare(b.nombre, 'es'));
+    setJugadoresLibres(jugs.filter(jg => !ocupados.has(jg.id)));
   };
 
   const ficharSustituto = async (jug) => {
@@ -729,8 +731,8 @@ function Plantilla({ participanteId, participanteNombre, federacion, isAdmin, mi
   const generarDraft = async () => {
     const { data: parts } = await sb.from('participantes').select('id').eq('federacion_id', federacion?.id);
     const partIds = (parts || []).map(p => p.id);
-    const [{ data: jugs }, { data: lesData }] = await Promise.all([
-      sb.from('jugadores').select('id, nombre, equipo, posicion, valor_mercado').eq('activo', true).eq('baja', false),
+    const [jugs, { data: lesData }] = await Promise.all([
+      cargarCatalogoJugadores().then(r => jugadoresDelMercado(r.data)),
       partIds.length
         ? sb.from('plantillas').select('jugador_id').in('participante_id', partIds).eq('lesionado', true)
         : Promise.resolve({ data: [] }),
@@ -1589,7 +1591,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     // `lesionado` sale de las plantillas (es por liga), no de la columna de
     // jugadores, así que no se pide en el catálogo: es la consulta más pesada.
     const [{ data: jugs }, { data: plants }, { data: allPujas }, { data: pends }, { data: presupData }, { data: ofertasData }] = await Promise.all([
-      sb.from('jugadores').select('id,nombre,equipo,posicion,valor_mercado,nacionalidad').eq('activo', true).eq('baja', false),
+      cargarCatalogoJugadores().then(r => ({ data: r.data && jugadoresDelMercado(r.data) })),
       partIds.length
         ? sb.from('plantillas').select('participante_id, jugador_id, precio_compra, lesionado').in('participante_id', partIds)
         : Promise.resolve({ data: [] }),
@@ -3869,11 +3871,13 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
     setTimeout(() => setMsgPred(''), 3000);
   };
 
+  // El catálogo solo hace falta en "Clasificación por jornada" (once ideal y detalle).
   useEffect(() => {
-    if (!sb) return;
-    sb.from('jugadores').select('id, nombre, equipo, posicion')
-      .then(({ data }) => setJugadores(data || []));
-  }, []);
+    if (!sb || vista !== 'jornada' || jugadores.length > 0) return;
+    let vivo = true;
+    cargarCatalogoJugadores().then(({ data }) => { if (vivo && data) setJugadores(data); });
+    return () => { vivo = false; };
+  }, [vista]);
 
   useEffect(() => {
     if (!sb || participantes.length === 0) return;
@@ -5192,6 +5196,7 @@ function AdminPlataforma({ actorNombre }) {
 
   const cargar = async () => {
     setCargando(true); setError(''); setMsg('');
+    invalidarCatalogoJugadores(); // se recarga tras aplicar cambios del sincronizador
     try {
       const [cat, todos, vinc] = await Promise.all([
         llamarLaLiga({ accion: 'catalogo' }).then(d => d.jugadores || []),
@@ -6707,6 +6712,29 @@ async function obtenerTodasLasFilas(crearConsulta) {
   }
 }
 
+// Catálogo de jugadores (común a todas las ligas) en memoria, compartido por
+// Mercado, Mi Plantilla y Competiciones. Es la consulta más pesada y cambia poco
+// (ventanas de mercado, sincronización con LaLiga), así que se pide como mucho una
+// vez cada CATALOGO_JUG_CACHE_MS. Admin → Jugadores y Sincronizar lo invalidan al
+// recargar tras un cambio. Devuelve { data, error } con TODOS los jugadores
+// (también bajas e inactivos): filtrar con jugadoresDelMercado si hace falta.
+const CATALOGO_JUG_CACHE_MS = 15 * 60 * 1000;
+let _catalogoJug = null; // { t, promesa }
+function cargarCatalogoJugadores() {
+  if (_catalogoJug && Date.now() - _catalogoJug.t < CATALOGO_JUG_CACHE_MS) return _catalogoJug.promesa;
+  const promesa = obtenerTodasLasFilas(() => sb.from('jugadores')
+      .select('id, nombre, equipo, posicion, posicion_alt, valor_mercado, nacionalidad, activo, baja').order('id'))
+    .then(r => {
+      if (r.error) { console.error('[Catálogo] Error al leer jugadores:', r.error.message); _catalogoJug = null; }
+      return r;
+    });
+  _catalogoJug = { t: Date.now(), promesa };
+  return promesa;
+}
+const invalidarCatalogoJugadores = () => { _catalogoJug = null; };
+// Los fichables: activos y sin baja (como .eq('activo', true).eq('baja', false)).
+const jugadoresDelMercado = lista => (lista || []).filter(j => j.activo === true && j.baja === false);
+
 async function publicar(federacionId, tipo, texto, actorNombre) {
   if (!sb || !federacionId) return;
   const { error } = await sb.from('anuncios').insert({ federacion_id: federacionId, tipo, texto, actor_nombre: actorNombre || null, estado: 'aprobado' });
@@ -7986,6 +8014,62 @@ function reglaAlineacionHeredada({ plantillas = [], cesiones = [], bajas = [], a
   };
 }
 
+// Datos de la pantalla Alineación para (equipo, jornada) en UNA petición (RPC
+// cargar_alineacion, supabase_cargar_alineacion.sql). Si la RPC falla o aún no
+// existe, las consultas sueltas de antes (10-11 peticiones), con el mismo resultado:
+// { plantilla, posFed, ali, cierre, cesiones, aplazados (ids), snapshot, capitan,
+//   comodines [{tipo, jornada}], heredada ({ jornada, filas } | null; solo sin ali) }.
+// RPC opcionales que no existen en esta instalación (falta su SQL): no se vuelven
+// a intentar en la sesión, para no gastar una petición fallida cada vez.
+const RPC_AUSENTES = new Set();
+const marcarSiRpcAusente = (fn, error) => {
+  if (error && (error.code === 'PGRST202' || /could not find the function|does not exist/i.test(error.message || ''))) RPC_AUSENTES.add(fn);
+};
+async function leerDatosAlineacion(participanteId, federacionId, jornada) {
+  const { data: d, error } = RPC_AUSENTES.has('cargar_alineacion') ? { data: null, error: null }
+    : await sb.rpc('cargar_alineacion', { p_participante_id: participanteId, p_federacion_id: federacionId, p_jornada: jornada });
+  marcarSiRpcAusente('cargar_alineacion', error);
+  if (!error && d) {
+    const her = d.heredada || [];
+    return {
+      plantilla: d.plantilla || [], posFed: d.pos_fed || [], ali: d.ali || [], cierre: d.cierre || null,
+      cesiones: d.cesiones || [], aplazados: d.aplazados || [], snapshot: d.snapshot || null,
+      capitan: d.capitan || null, comodines: d.comodines || [],
+      heredada: her.length ? { jornada: her[0].jornada_ref, filas: her.map(r => ({
+        participante_id: r.participante_id, jugador_id: r.jugador_id, es_titular: r.es_titular,
+        orden_suplente: r.orden_suplente, posicion_usada: r.posicion_usada, orden_penalti: r.orden_penalti })) } : null,
+    };
+  }
+  if (error && !/cargar_alineacion/.test(error.message || '')) console.error('[Alineación] RPC cargar_alineacion:', error.message);
+  const [{ data: pl }, { data: ovr }, { data: ali }, { data: cierreRow }, { data: ces }, { data: apl }, { data: snap },
+         { data: cap }, { data: com }, { data: comHist }] = await Promise.all([
+    sb.from('plantillas').select('jugador_id, lesionado, jugadores(id, nombre, equipo, posicion, posicion_alt)')
+      .eq('participante_id', participanteId),
+    sb.from('jugadores_posicion_fed').select('jugador_id, posicion, posicion_alt').eq('federacion_id', federacionId),
+    sb.from('alineaciones').select('jugador_id, es_titular, orden_suplente, posicion_usada, orden_penalti')
+      .eq('participante_id', participanteId).eq('jornada', jornada),
+    sb.from('jornadas_cierre').select('cierre').eq('federacion_id', federacionId).eq('jornada', jornada).maybeSingle(),
+    sb.from('cesiones').select('jugador_id, jugadores(id, nombre, equipo, posicion, posicion_alt)')
+      .eq('participante_id', participanteId).eq('federacion_id', federacionId)
+      .eq('jornada', jornada).eq('estado', 'aprobada'),
+    sb.from('jugadores_aplazados').select('jugador_id').eq('federacion_id', federacionId).eq('jornada', jornada),
+    sb.from('alineaciones_snapshot').select('datos, puntos_totales, cerrada_at')
+      .eq('federacion_id', federacionId).eq('participante_id', participanteId).eq('jornada', jornada).maybeSingle(),
+    sb.from('capitanes').select('jugador_id').eq('participante_id', participanteId).eq('jornada', jornada).maybeSingle(),
+    sb.from('comodines_usados').select('tipo').eq('participante_id', participanteId).eq('jornada', jornada),
+    sb.from('comodines_usados').select('tipo, jornada')
+      .eq('participante_id', participanteId).eq('federacion_id', federacionId).neq('jornada', jornada),
+  ]);
+  const heredada = (ali || []).length ? null
+    : (await cargarAlineacionesHeredadas([participanteId], jornada)).porEquipo[participanteId] || null;
+  return {
+    plantilla: pl || [], posFed: ovr || [], ali: ali || [], cierre: cierreRow?.cierre || null, cesiones: ces || [],
+    aplazados: (apl || []).map(r => r.jugador_id), snapshot: snap || null, capitan: cap?.jugador_id || null,
+    comodines: [...(com || []).map(r => ({ tipo: r.tipo, jornada })), ...(comHist || [])],
+    heredada: heredada?.filas?.length ? heredada : null,
+  };
+}
+
 function Alineacion({ participanteId, participanteNombre, jornadaActual, federacionId, federacion }) {
   const [jornada, setJornada]     = useState(jornadaActual || 1);
   const [cierre, setCierre]       = useState(null);
@@ -8008,82 +8092,53 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
   const [heredadaDe, setHeredadaDe]   = useState(null); // jornada de la que se hereda la alineación
   const [posOverrides, setPosOverrides] = useState({});  // jugador_id → {posicion, posicion_alt} per-fed
 
+  // Plantilla, alineación y todo lo de la jornada en una sola petición (ver leerDatosAlineacion).
   useEffect(() => {
     if (!sb || !participanteId) return;
-    Promise.all([
-      sb.from('plantillas')
-        .select('jugador_id, lesionado, jugadores(id, nombre, equipo, posicion, posicion_alt)')
-        .eq('participante_id', participanteId),
-      sb.from('jugadores_posicion_fed')
-        .select('jugador_id, posicion, posicion_alt')
-        .eq('federacion_id', federacionId),
-    ]).then(([{ data }, { data: ovr }]) => {
-      const ovrMap = Object.fromEntries((ovr || []).map(o => [o.jugador_id, o]));
-      setPosOverrides(ovrMap);
-      setLesionadosSet(new Set((data || []).filter(p => p.lesionado).map(p => p.jugador_id)));
-      const jugs = (data || []).map(p => p.jugadores).filter(Boolean).map(j => posEfec(j, ovrMap));
-      jugs.sort((a, b) => POS_ORDEN[a.posicion] - POS_ORDEN[b.posicion]);
-      setPlantilla(jugs);
-    });
-  }, [participanteId]);
-
-  useEffect(() => {
-    if (!sb || !participanteId || !plantilla) return;
+    let vivo = true;
     const cargar = async () => {
       setCargandoAli(true);
-      const [{ data: ali }, { data: cierreRow }, { data: cesData }, { data: aplData }, { data: snapData },
-             { data: capitanData }, { data: comodinData }, { data: comodinesHistData }] = await Promise.all([
-        sb.from('alineaciones').select('jugador_id, es_titular, orden_suplente, posicion_usada, orden_penalti')
-          .eq('participante_id', participanteId).eq('jornada', jornada),
-        sb.from('jornadas_cierre').select('cierre')
-          .eq('federacion_id', federacionId).eq('jornada', jornada).maybeSingle(),
-        sb.from('cesiones')
-          .select('jugador_id, jugadores(id, nombre, equipo, posicion, posicion_alt)')
-          .eq('participante_id', participanteId).eq('federacion_id', federacionId)
-          .eq('jornada', jornada).eq('estado', 'aprobada'),
-        sb.from('jugadores_aplazados').select('jugador_id')
-          .eq('federacion_id', federacionId).eq('jornada', jornada),
-        sb.from('alineaciones_snapshot').select('datos, puntos_totales, cerrada_at')
-          .eq('federacion_id', federacionId).eq('participante_id', participanteId).eq('jornada', jornada).maybeSingle(),
-        sb.from('capitanes').select('jugador_id')
-          .eq('participante_id', participanteId).eq('jornada', jornada).maybeSingle(),
-        sb.from('comodines_usados').select('tipo')
-          .eq('participante_id', participanteId).eq('jornada', jornada),
-        sb.from('comodines_usados').select('tipo, jornada')
-          .eq('participante_id', participanteId).eq('federacion_id', federacionId).neq('jornada', jornada),
-      ]);
-      setCierre(cierreRow?.cierre || null);
-      setAplazadosSet(new Set((aplData || []).map(r => r.jugador_id)));
-      setSnapshot(snapData || null);
-      setCapitanId(capitanData?.jugador_id || null);
-      setComodinJornada((comodinData || []).length ? comodinData[0].tipo : null);
+      const d = await leerDatosAlineacion(participanteId, federacionId, jornada);
+      if (!vivo) return;
+      const ovrMap = Object.fromEntries(d.posFed.map(o => [o.jugador_id, o]));
+      const lesSet = new Set(d.plantilla.filter(p => p.lesionado).map(p => p.jugador_id));
+      const plantilla = d.plantilla.map(p => p.jugadores).filter(Boolean).map(j => posEfec(j, ovrMap));
+      plantilla.sort((a, b) => POS_ORDEN[a.posicion] - POS_ORDEN[b.posicion]);
+      setPosOverrides(ovrMap);
+      setLesionadosSet(lesSet);
+      setCierre(d.cierre);
+      setAplazadosSet(new Set(d.aplazados));
+      setSnapshot(d.snapshot);
+      setCapitanId(d.capitan);
+      const comJ = d.comodines.find(r => r.jornada === jornada);
+      setComodinJornada(comJ ? comJ.tipo : null);
       const hist = { capitan: 0, banquillo: 0 };
-      (comodinesHistData || []).forEach(r => { if (r.tipo === 'capitan') hist.capitan++; else if (r.tipo === 'banquillo') hist.banquillo++; });
+      d.comodines.forEach(r => { if (r.jornada === jornada) return; if (r.tipo === 'capitan') hist.capitan++; else if (r.tipo === 'banquillo') hist.banquillo++; });
       setComodinesUsados(hist);
 
       const idsPlantilla = new Set(plantilla.map(j => j.id));
-      const cedidos = (cesData || [])
-        .map(c => c.jugadores ? { ...posEfec(c.jugadores, posOverrides), _esCedido: true } : null)
+      const cedidos = d.cesiones
+        .map(c => c.jugadores ? { ...posEfec(c.jugadores, ovrMap), _esCedido: true } : null)
         .filter(j => j && j.id && !idsPlantilla.has(j.id));
       setJugadoresCedidos(cedidos);
 
       const e = {};
       for (const j of [...plantilla, ...cedidos]) e[j.id] = 'F';
 
-      let fuente = ali || [];
+      const ali = d.ali;
+      // Sin alineación para esta jornada → la última guardada (jornadas
+      // anteriores), sin los jugadores que ya no cuentan (vendidos antes).
+      let fuente = ali;
       if (fuente.length === 0) {
-        // Sin alineación para esta jornada → la última guardada (jornadas
-        // anteriores), sin los jugadores que ya no cuentan (vendidos antes).
-        const h = (await cargarAlineacionesHeredadas([participanteId], jornada)).porEquipo[participanteId];
-        fuente = h?.filas || [];
-        setHeredadaDe(fuente.length > 0 ? h.jornada : null);
+        fuente = d.heredada?.filas || [];
+        setHeredadaDe(fuente.length > 0 ? d.heredada.jornada : null);
       } else {
         setHeredadaDe(null);
       }
 
       const esJornadaPasada = jornada < jornadaActual;
-      const cerrada = !!(cierreRow?.cierre && new Date() > new Date(cierreRow.cierre));
-      const aplSet = new Set((aplData || []).map(r => r.jugador_id));
+      const cerrada = !!(d.cierre && new Date() > new Date(d.cierre));
+      const aplSet = new Set(d.aplazados);
       const ord = {};
       const pu  = {};
       const pen = {};
@@ -8091,7 +8146,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
         if (Object.prototype.hasOwnProperty.call(e, a.jugador_id)) {
           // Un lesionado sale de la alineación, salvo si la jornada está cerrada
           // y ya jugó (no se puede tocar).
-          const esLes = lesionadosSet.has(a.jugador_id) && !((cerrada || esJornadaPasada) && !aplSet.has(a.jugador_id));
+          const esLes = lesSet.has(a.jugador_id) && !((cerrada || esJornadaPasada) && !aplSet.has(a.jugador_id));
           e[a.jugador_id] = esLes ? 'F' : (a.es_titular ? 'T' : 'S');
           if (!esLes && !a.es_titular && a.orden_suplente != null) ord[a.jugador_id] = a.orden_suplente;
           if (!esLes && a.es_titular && a.posicion_usada)          pu[a.jugador_id]  = a.posicion_usada;
@@ -8111,9 +8166,11 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
       const quitar    = (cerrada || esJornadaPasada) ? idsVendidos.filter(id => aplSet.has(id)) : idsVendidos;
       const historico = idsVendidos.filter(id => !quitar.includes(id));
 
+      let historicos = [];
       if (historico.length > 0) {
         // Solo lectura, sin botones
         const { data: jugsHist } = await sb.from('jugadores').select('id, nombre, equipo, posicion, posicion_alt').in('id', historico);
+        if (!vivo) return;
         for (const a of fuente) {
           if (historico.includes(a.jugador_id)) {
             e[a.jugador_id] = a.es_titular ? 'T' : 'S';
@@ -8122,12 +8179,11 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
             if (a.es_titular && a.orden_penalti != null)   pen[a.jugador_id] = a.orden_penalti;
           }
         }
-        setJugadoresHistoricos((jugsHist || []).map(j => posEfec(j, posOverrides)));
-      } else {
-        setJugadoresHistoricos([]);
+        historicos = (jugsHist || []).map(j => posEfec(j, ovrMap));
       }
+      setJugadoresHistoricos(historicos);
       // Si estaban guardados en esta jornada, se borran.
-      if (quitar.length > 0 && (ali || []).some(a => quitar.includes(a.jugador_id))) {
+      if (quitar.length > 0 && ali.some(a => quitar.includes(a.jugador_id))) {
         await sb.from('alineaciones')
           .delete()
           .eq('participante_id', participanteId)
@@ -8135,6 +8191,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
           .in('jugador_id', quitar);
       }
 
+      setPlantilla(plantilla);
       setEstado(e);
       // Compacta a 1..N: al quitar vendidos o lesionados quedan huecos en el banquillo.
       setOrdenSup(Object.fromEntries(Object.entries(ord).sort(([, a], [, b]) => a - b).map(([id], i) => [id, i + 1])));
@@ -8144,7 +8201,8 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
       setCargandoAli(false);
     };
     cargar();
-  }, [participanteId, jornada, plantilla]);
+    return () => { vivo = false; };
+  }, [participanteId, jornada]);
 
   const FORMACIONES = [[5,4,1],[5,3,2],[5,2,3],[4,5,1],[4,4,2],[4,3,3],[4,2,4],[3,5,2],[3,6,1],[3,4,3],[3,3,4]];
 
@@ -11240,6 +11298,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
   const [propietarios, setPropietarios] = useState({});
 
   const cargarJugadores = async () => {
+    invalidarCatalogoJugadores(); // se recarga tras cada cambio en el catálogo
     const partIds = participantes.map(p => p.id);
     const [{ data }, { data: pl }, { data: ovr }] = await Promise.all([
       sb.from('jugadores').select('id, nombre, equipo, posicion, posicion_alt, valor_mercado, baja, nacionalidad').order('equipo').order('nombre'),
@@ -20389,13 +20448,18 @@ function App() {
   const [mercadoVisitado, setMercadoVisitado] = useState(vista === 'Mercado');
   useEffect(() => { if (vista === 'Mercado') setMercadoVisitado(true); }, [vista]);
 
+  // Equipos del usuario que son moderadores (de datos_inicio); null = no se sabe → se consulta.
+  const moderadorDeRef = useRef(null);
   const seleccionarFederacion = async (part, fed, userOverride, resetear = true) => {
     const u = userOverride || authUser;
     let esMod = false;
     if (part?.id && part?.federacion_id) {
-      const { data: modRow } = await sb.from('moderadores').select('id')
-        .eq('federacion_id', part.federacion_id).eq('participante_id', part.id).maybeSingle();
-      esMod = !!modRow;
+      if (moderadorDeRef.current) esMod = moderadorDeRef.current.has(part.id);
+      else {
+        const { data: modRow } = await sb.from('moderadores').select('id')
+          .eq('federacion_id', part.federacion_id).eq('participante_id', part.id).maybeSingle();
+        esMod = !!modRow;
+      }
     }
     setFederacion(fed || null);
     setSession({ email: u?.email || '', participante_id: part?.id || null, es_moderador: esMod });
@@ -20413,9 +20477,14 @@ function App() {
   const federacionRef    = useRef(null);
   federacionRef.current  = federacion;
 
+  // Como mucho una vez cada REFRESCO_FED_MS: en el móvil se vuelve a la pestaña a menudo.
+  const REFRESCO_FED_MS = 2 * 60 * 1000;
+  const ultimoRefrescoFedRef = useRef(Date.now());
   const refrescarFederacion = async () => {
     const fed = federacionRef.current;
     if (!sb || !fed?.id) return;
+    if (Date.now() - ultimoRefrescoFedRef.current < REFRESCO_FED_MS) return;
+    ultimoRefrescoFedRef.current = Date.now();
     const { data } = await sb.from('federaciones').select('*').eq('id', fed.id).single();
     // Solo si cambió algo: un objeto nuevo relanza la carga de participantes y vistas.
     if (data && JSON.stringify(data) !== JSON.stringify(federacionRef.current)) setFederacion(data);
@@ -20423,26 +20492,36 @@ function App() {
 
   const cargarPerfil = async (user) => {
     perfilCargadoRef.current = user.id;
+    ultimoRefrescoFedRef.current = Date.now();
     setAuthUser(user);
-    // Cargar TODOS los participantes del usuario
-    const [{ data: parts }, { data: adminFedData }] = await Promise.all([
-      sb.from('participantes')
-        .select('id, nombre, federacion_id, presupuesto, division_id')
-        .eq('user_id', user.id).order('created_at'),
-      sb.from('federaciones').select('*').eq('admin_user_id', user.id),
-    ]);
-
-    const lista = parts || [];
-    const aFeds = adminFedData || [];
-
-    // Cargar datos de las federaciones
-    const fedIds = [...new Set(lista.map(p => p.federacion_id).filter(Boolean))];
-    let feds = [];
-    if (fedIds.length > 0) {
-      const { data: fedData } = await sb.from('federaciones').select('*').in('id', fedIds);
-      feds = fedData || [];
+    // Mis equipos (con su federación), las ligas que administro y si soy moderador:
+    // una petición con la RPC datos_inicio (supabase_datos_inicio.sql); sin ella,
+    // las consultas sueltas de antes.
+    let combinado, aFeds;
+    const { data: ini, error: errIni } = await sb.rpc('datos_inicio');
+    if (!errIni && ini) {
+      combinado = (ini.participantes || []).map(p => ({ ...p, federacion: p.federacion || null }));
+      aFeds = ini.admin_feds || [];
+      moderadorDeRef.current = new Set(ini.moderador || []);
+    } else {
+      if (errIni && !/datos_inicio/.test(errIni.message || '')) console.error('[Inicio] RPC datos_inicio:', errIni.message);
+      moderadorDeRef.current = null;
+      const [{ data: parts }, { data: adminFedData }] = await Promise.all([
+        sb.from('participantes')
+          .select('id, nombre, federacion_id, presupuesto, division_id')
+          .eq('user_id', user.id).order('created_at'),
+        sb.from('federaciones').select('*').eq('admin_user_id', user.id),
+      ]);
+      const lista = parts || [];
+      aFeds = adminFedData || [];
+      const fedIds = [...new Set(lista.map(p => p.federacion_id).filter(Boolean))];
+      let feds = [];
+      if (fedIds.length > 0) {
+        const { data: fedData } = await sb.from('federaciones').select('*').in('id', fedIds);
+        feds = fedData || [];
+      }
+      combinado = lista.map(p => ({ ...p, federacion: feds.find(f => f.id === p.federacion_id) || null }));
     }
-    const combinado = lista.map(p => ({ ...p, federacion: feds.find(f => f.id === p.federacion_id) || null }));
 
     setMisParticipantes(combinado);
     setAdminFeds(aFeds);
@@ -20462,6 +20541,7 @@ function App() {
       setSession({ email: user.email, participante_id: null, es_moderador: false });
       setFederacion(null);
     }
+    moderadorDeRef.current = null; // al cambiar de liga después se vuelve a consultar (por si cambió)
   };
 
   useEffect(() => {

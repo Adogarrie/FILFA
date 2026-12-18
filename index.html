@@ -18470,6 +18470,7 @@ function LogrosVista({ federacion, participantes }) {
   const [progresoAt,   setProgresoAt]   = useState(null); // fecha del último recálculo
   const [descAbiertas, setDescAbiertas] = useState(new Set()); // claves "participanteId_categoria"
   const [vistaLogros, setVistaLogros] = useState('tarjetas'); // 'tarjetas' | 'tabla'
+  const [temaSel,     setTemaSel]     = useState('todos');    // 'todos' | id de LOGROS_TEMAS
 
   const toggleDesc = (key) => {
     setDescAbiertas(prev => {
@@ -18561,6 +18562,18 @@ function LogrosVista({ federacion, participantes }) {
           </button>
         ))}
       </div>
+      <div style={{display:'flex', gap:'.35rem', marginBottom:'.75rem', flexWrap:'wrap'}}>
+        {[{ id: 'todos', nombre: 'Todos', icono: '' }, ...gruposLogros(Object.keys(LOGROS_CATALOGO).map(cat => ({ cat })))].map(t => (
+          <button key={t.id} onClick={() => setTemaSel(t.id)}
+                  style={{padding:'.22rem .7rem', borderRadius:20, fontSize:'.78rem', cursor:'pointer',
+                          fontWeight: temaSel===t.id ? 700 : 400,
+                          border: '1.5px solid ' + (temaSel===t.id ? 'var(--verde)' : 'var(--borde)'),
+                          background: temaSel===t.id ? 'var(--verde)' : 'var(--fondo)',
+                          color: temaSel===t.id ? '#fff' : 'var(--texto)'}}>
+            {t.icono} {t.nombre}
+          </button>
+        ))}
+      </div>
 
       {ordenados.map(p => {
         const misLogros = porEquipo[p.id] || [];
@@ -18570,6 +18583,17 @@ function LogrosVista({ federacion, participantes }) {
           const pendientes = def.tiers.filter(t => t !== 'temporada' && !misLogrosSet.has(`${cat}|${t}`));
           return { cat, def, siguienteTier: pendientes.length ? pendientes[0] : null, valorActual: est ? (est[cat] || 0) : null };
         });
+        const grupos = gruposLogros(filas, temaSel).map(g => {
+          const cats = new Set(g.cats);
+          return { ...g, conseguidos: misLogros.filter(l => cats.has(l.categoria)).length,
+                   total: g.filas.reduce((n, f) => n + f.def.tiers.length, 0) };
+        });
+        const tituloTema = g => (
+          <><span>{g.icono} {g.nombre}</span>
+            <span style={{fontSize:'.74rem', fontWeight:600, color: g.conseguidos ? '#b7791f' : 'var(--texto2)'}}>
+              🏆 {g.conseguidos}/{g.total}
+            </span></>
+        );
 
         return (
           <div key={p.id} className="card" style={{marginBottom:'.75rem'}}>
@@ -18579,8 +18603,14 @@ function LogrosVista({ federacion, participantes }) {
             </p>
 
             {vistaLogros === 'tarjetas' ? (
+              grupos.map(g => (
+              <div key={g.id} style={{marginBottom:'1rem'}}>
+                <div style={{display:'flex', alignItems:'baseline', gap:'.5rem', fontWeight:700, fontSize:'.9rem',
+                             marginBottom:'.45rem', paddingBottom:'.2rem', borderBottom:'1px solid var(--borde)'}}>
+                  {tituloTema(g)}
+                </div>
               <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(240px, 1fr))', gap:'.75rem'}}>
-                {filas.map(({ cat, def, siguienteTier, valorActual }) => {
+                {g.filas.map(({ cat, def, siguienteTier, valorActual }) => {
                   const descKey = `${p.id}_${cat}`;
                   const descAbierta = descAbiertas.has(descKey);
                   return (
@@ -18633,6 +18663,8 @@ function LogrosVista({ federacion, participantes }) {
                   );
                 })}
               </div>
+              </div>
+              ))
             ) : (
               <div style={{overflowX:'auto'}}>
                 <table>
@@ -18640,7 +18672,14 @@ function LogrosVista({ federacion, participantes }) {
                     <tr><th>Logro</th><th>Tramos</th><th>Progreso</th></tr>
                   </thead>
                   <tbody>
-                    {filas.map(({ cat, def, siguienteTier, valorActual }) => {
+                    {grupos.map(g => (
+                    <React.Fragment key={g.id}>
+                      <tr>
+                        <td colSpan={3} style={{fontWeight:700, background:'var(--fondo-med)'}}>
+                          <div style={{display:'flex', alignItems:'baseline', gap:'.5rem'}}>{tituloTema(g)}</div>
+                        </td>
+                      </tr>
+                    {g.filas.map(({ cat, def, siguienteTier, valorActual }) => {
                       const descKey = `${p.id}_${cat}`;
                       const descAbierta = descAbiertas.has(descKey);
                       const progresoTxt = textoProgreso({ cat, siguienteTier, valorActual });
@@ -18695,6 +18734,8 @@ function LogrosVista({ federacion, participantes }) {
                         </React.Fragment>
                       );
                     })}
+                    </React.Fragment>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -22836,6 +22877,35 @@ const LOGROS_CATALOGO = {
     desc: () => 'Superó una ronda de un torneo',
   },
 };
+
+// Temáticas de la pestaña Logros, en el orden en que se muestran. Una
+// categoría nueva que no esté en ninguna sale en "Otros".
+const LOGROS_TEMAS = [
+  { id: 'resultados', nombre: 'Liga FILFA: resultados', icono: '⚔️',
+    cats: ['racha_victorias', 'racha_invicto', 'victorias_totales', 'victorias_por_un_gol', 'matagigantes', 'bestia_negra'] },
+  { id: 'goles', nombre: 'Liga FILFA: goles', icono: '⚽',
+    cats: ['racha_marcando', 'goles_partido', 'goleada', 'goles_temporada', 'racha_porteria_cero', 'porteria_cero_totales'] },
+  { id: 'fantastica', nombre: 'Liga Fantástica', icono: '⭐',
+    cats: ['jornadas_fantasticas_ganadas', 'jornada_record', 'regularidad', 'once_ideal_equipo', 'jugador_jornada', 'puntualidad'] },
+  { id: 'torneos', nombre: 'Torneos', icono: '🏆',
+    cats: ['torneo_campeon', 'torneo_finalista', 'torneo_ronda', 'torneo_victorias', 'torneo_remontada', 'torneo_tandas'] },
+  { id: 'plantilla', nombre: 'Plantilla: países y clubes', icono: '🌍',
+    cats: ['jugadores_espanoles', 'jugadores_mismo_pais', 'plantilla_diversa', 'confederaciones_todas', 'conmebol_jugadores',
+           'afc_jugadores', 'caf_jugadores', 'concacaf_jugadores', 'corazon_club'] },
+  { id: 'edad', nombre: 'Plantilla: edad', icono: '🎂',
+    cats: ['jugadores_jovenes', 'jugadores_veteranos', 'plantilla_joven', 'plantilla_veterana', 'brecha_generacional'] },
+  { id: 'broma', nombre: 'De broma', icono: '🤡',
+    cats: ['derrotas_por_un_gol', 'racha_empates', 'pechofrio', 'antidoblete', 'jugadores_negativos_jornada',
+           'racha_jornadas_negativo', 'jornada_pocos_puntos', 'suplente_negativo', 'error_mister'] },
+];
+// filas: [{ cat, … }] → [{ id, nombre, icono, cats, filas }] por tema (sin temas vacíos).
+function gruposLogros(filas, temaSel = 'todos') {
+  const usados = new Set(LOGROS_TEMAS.flatMap(t => t.cats));
+  const temas = [...LOGROS_TEMAS, { id: 'otros', nombre: 'Otros', icono: '✨', cats: filas.map(f => f.cat).filter(c => !usados.has(c)) }];
+  return temas.filter(t => temaSel === 'todos' || t.id === temaSel)
+    .map(t => ({ ...t, filas: t.cats.map(c => filas.find(f => f.cat === c)).filter(Boolean) }))
+    .filter(g => g.filas.length > 0);
+}
 
 // Métricas de Jornada de récord, Regularidad, Matagigantes, Bestia negra,
 // Antidoblete, Error del míster, Pechofrío y Corazón de club, comunes a

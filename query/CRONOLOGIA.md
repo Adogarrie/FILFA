@@ -104,5 +104,6 @@ Es el orden en que se fueron ejecutando en Supabase. Para montar una base de dat
 | 93 | 2026-12-09 | [supabase_alineaciones_validacion.sql](alineaciones/supabase_alineaciones_validacion.sql) | `supabase_bloqueo_alineaciones.sql` (alineaciones_bloqueo, capitan_comodin_bloqueo, guardar_alineacion, trigger alineaciones_bloqueo, trigger ca…) |
 | 94 | 2026-12-15 | [supabase_quiniela_importacion.sql](quiniela/supabase_quiniela_importacion.sql) |  |
 | 95 | 2026-12-16 | [supabase_torneos_agrupados.sql](torneos/supabase_torneos_agrupados.sql) |  |
+| 96 | 2026-12-18 | [supabase_renombrar_torneo.sql](torneos/supabase_renombrar_torneo.sql) |  |
 
 Para regenerar esta lista tras añadir archivos: `git log --diff-filter=A --name-only --format="%ad" --date=short --reverse -- "*.sql"`.

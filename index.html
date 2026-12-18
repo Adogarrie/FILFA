@@ -14135,6 +14135,25 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     setComps(p => p.map(c => c.id === compSel ? { ...c, consolacion: v } : c));
     flash(v ? 'Marcado como torneo de consolación' : 'Ya no es torneo de consolación');
   };
+  // Renombrar: por RPC, para que la quiniela (que guarda el nombre como texto) siga cuadrando.
+  const renombrarComp = async c => {
+    const nombre = window.prompt('Nuevo nombre del torneo', c.nombre)?.trim();
+    if (!nombre || nombre === c.nombre) return;
+    if (comps.some(o => o.id !== c.id && o.nombre.trim().toLowerCase() === nombre.toLowerCase())) { flash(`Error: ya hay un torneo llamado "${nombre}".`); return; }
+    setBusy(true);
+    const { error } = await sb.rpc('renombrar_torneo', { p_competicion_id: String(c.id), p_nombre: nombre });
+    setBusy(false);
+    if (error) {
+      const m = error.message || '';
+      flash('Error: ' + (error.code === 'PGRST202' || /could not find the function/i.test(m) ? 'falta ejecutar supabase_renombrar_torneo.sql en Supabase.'
+        : /nombre_repetido/.test(m) ? `ya hay un torneo llamado "${nombre}".`
+        : /no_autorizado/.test(m) ? 'solo el admin o un moderador puede renombrar torneos.' : m));
+      return;
+    }
+    setComps(p => p.map(o => o.id === c.id ? { ...o, nombre } : o));
+    flash(`Renombrado a "${nombre}"`);
+    publicar(fedId, 'admin', `Torneo renombrado: "${c.nombre}" → "${nombre}".`, actorNombre);
+  };
   const borrarComp = async id => {
     if (!confirm('¿Borrar competición y todo su contenido?')) return;
     const compNom = comps.find(c => c.id === id)?.nombre || 'Competición';
@@ -14611,6 +14630,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
         <h2 style={{margin:0, flex:1}}>
           {!compSel ? 'Torneos' : !faseSel ? compAct?.nombre : `${compAct?.nombre} · ${faseAct?.nombre}`}
         </h2>
+        {compSel && !faseSel && compAct && <button style={sBtn} disabled={busy} onClick={() => renombrarComp(compAct)}>✏️ Renombrar</button>}
         {msg && <span style={{fontWeight:600, fontSize:'.85rem', color: msg.startsWith('Error') ? '#dc3545' : 'var(--verde)'}}>{msg}</span>}
       </div>
 
@@ -14626,6 +14646,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                 {c.nombre}{c.consolacion && <span style={{fontWeight:400, fontSize:'.78rem', color:'var(--texto2)'}}> · 🩹 Consolación</span>}
               </span>
               <button style={sBtn} onClick={() => setCompSel(c.id)}>Gestionar</button>
+              <button style={sBtn} disabled={busy} onClick={() => renombrarComp(c)}>Renombrar</button>
               <button style={dBtn} onClick={() => borrarComp(c.id)}>Borrar</button>
             </div>
           );

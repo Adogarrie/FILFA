@@ -14,7 +14,7 @@ antes o después de subir `index.html`.
 | `alineaciones/` | Alineaciones y su validación/bloqueo, orden de suplentes, capitanes y comodines, aplazados, sustituciones automáticas, cierre (archivo) de jornada. |
 | `puntos_clasificacion/` | Puntos por jugador y jornada, clasificación de la Liga Fantástica y su predicción. |
 | `liga_h2h/` | Liga FILFA (H2H): calendario, desempates, puntos fantasy, jornadas por división, vueltas extra, predicción. |
-| `torneos/` | Torneos: eliminatorias, modo por puntos, penaltis, formato suizo, estadísticas, predicción, consolación y torneos agrupados. |
+| `torneos/` | Torneos: eliminatorias, modo por puntos, penaltis, formato suizo, estadísticas, predicción, consolación, torneos agrupados y renombrar torneos. |
 | `tablon/` | Tablón de anuncios: mensajes de usuarios y del admin, reacciones y respuestas. |
 | `logros/` | Logros de temporada y de torneo. |
 | `palmares/` | Palmarés histórico y cierre de temporada. |

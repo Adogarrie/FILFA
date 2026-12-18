@@ -20670,6 +20670,65 @@ function App() {
   );
 }
 
+// Victorias, empates y derrotas de toda la liga según el campo: como local,
+// como visitante (lo inverso del local) y en campo neutro (vista desde el
+// equipo que figura primero en el calendario). bloques: [{ titulo, local, neutro }]
+// con local/neutro = { pj, v, e, d }.
+function ResultadosCampoTable({ bloques }) {
+  const pct = (n, pj) => pj ? `${Math.round(n * 100 / pj)}%` : '–';
+  const celda = (n, pj, color) => (
+    <td style={{textAlign:'right', whiteSpace:'nowrap'}}>
+      <span style={{fontWeight:600, color: n > 0 ? color : 'var(--texto2)'}}>{n}</span>
+      <span style={{fontSize:'.74rem', color:'var(--texto2)'}}> ({pct(n, pj)})</span>
+    </td>
+  );
+  const hayNeutro = bloques.some(b => b.neutro.pj > 0);
+  return (
+    <div style={{overflowX:'auto'}}>
+      <table>
+        <thead>
+          <tr>
+            <th>Campo</th>
+            <th style={{textAlign:'right'}}>PJ</th>
+            <th style={{textAlign:'right', color:'var(--verde)'}}>Victorias</th>
+            <th style={{textAlign:'right'}}>Empates</th>
+            <th style={{textAlign:'right', color:'#dc3545'}}>Derrotas</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bloques.map((b, i) => {
+            const filas = [
+              ['🏠 Local', b.local],
+              ['✈️ Visitante', { pj: b.local.pj, v: b.local.d, e: b.local.e, d: b.local.v }],
+              ...(b.neutro.pj > 0 ? [['⚖️ Neutro', b.neutro]] : []),
+            ];
+            return (
+              <React.Fragment key={i}>
+                {b.titulo && (
+                  <tr><td colSpan={5} style={{fontWeight:700, paddingTop: i ? '.7rem' : undefined}}>{b.titulo}</td></tr>
+                )}
+                {filas.map(([nombre, r]) => (
+                  <tr key={nombre}>
+                    <td style={{whiteSpace:'nowrap', paddingLeft: b.titulo ? '.9rem' : undefined}}>{nombre}</td>
+                    <td style={{textAlign:'right'}}>{r.pj}</td>
+                    {celda(r.v, r.pj, 'var(--verde)')}
+                    {celda(r.e, r.pj, 'var(--texto)')}
+                    {celda(r.d, r.pj, '#dc3545')}
+                  </tr>
+                ))}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+      <p style={{fontSize:'.74rem', color:'var(--texto2)', marginTop:'.5rem'}}>
+        Partidos jugados de la liga. Visitante es lo inverso de local (una victoria local es una derrota visitante).
+        {hayNeutro && ' Neutro: partidos de una vuelta sin ventaja local, contados desde el equipo que figura primero en el calendario.'}
+      </p>
+    </div>
+  );
+}
+
 function PosHistorialTable({ rows }) {
   const th = (label, color) => (
     <th style={{textAlign:'right', whiteSpace:'nowrap', color: color || undefined}}>{label}</th>
@@ -21632,6 +21691,23 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
     return ordenarConDesempate(Object.values(stats), ms, parseCriteriosH2H());
   };
 
+  // Totales de la liga por campo (local / neutro) para la pestaña Estadísticas.
+  const computeResultadosCampo = (divId) => {
+    const ptsV1 = federacion?.h2h_pts_local_v1 ?? 5;
+    const ptsV2 = federacion?.h2h_pts_local_v2 ?? 5;
+    const r = { local: { pj:0, v:0, e:0, d:0 }, neutro: { pj:0, v:0, e:0, d:0 } };
+    (divId ? partidos.filter(m => m.division_id === divId) : partidos).forEach(m => {
+      if (m.pts_local === null || m.pts_visitante === null || m.pts_local === undefined || m.pts_visitante === undefined) return;
+      const veDiv = vueltasExtra.filter(ve => !ve.division_id || ve.division_id === m.division_id);
+      const { ptsLocal } = getVueltaInfo(m.jornada, federacion?.h2h_jornadas_base, ptsV1, ptsV2, veDiv);
+      const t = ptsLocal === 0 ? r.neutro : r.local;
+      const gl = Number(m.pts_local), gv = Number(m.pts_visitante);
+      t.pj++;
+      if (gl > gv) t.v++; else if (gl === gv) t.e++; else t.d++;
+    });
+    return r;
+  };
+
   // Clasificación solo con partidos jugados como local o como visitante.
   // Los partidos de una vuelta con ventaja local = 0 se consideran campo neutro y no cuentan aquí.
   const computeClasifSide = (divId, side) => {
@@ -22059,7 +22135,15 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
       {tab === 'estadisticas' && (
         partidos.length === 0
           ? <div className="card"><p style={{color:'var(--texto2)'}}>No hay partidos generados aún.</p></div>
-          : (hasDivs
+          : (<>
+            <div className="card" style={{marginBottom:'.75rem'}}>
+              <h2 style={{marginBottom:'.75rem'}}>⚽ Victorias, empates y derrotas por campo</h2>
+              <ResultadosCampoTable bloques={hasDivs
+                ? [{ titulo: 'Toda la liga', ...computeResultadosCampo(null) },
+                   ...divIds.map(divId => ({ titulo: divisiones.find(d => d.id === divId)?.nombre || 'División', ...computeResultadosCampo(divId) }))]
+                : [{ titulo: null, ...computeResultadosCampo(null) }]} />
+            </div>
+            {hasDivs
               ? divIds.map(divId => {
                   const nombre = divisiones.find(d => d.id === divId)?.nombre || 'División';
                   const rows = computePosHistorial(divId);
@@ -22126,8 +22210,8 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                       )}
                     </>
                   );
-                })()
-            )
+                })()}
+          </>)
       )}
 
       {tab === 'prediccion' && (() => {

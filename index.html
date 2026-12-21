@@ -14328,6 +14328,15 @@ async function calcularMarcadorTorneo(m, { fase, pts, ps, baremo, fed, decideTan
 // y los grupos por puntos. En dos pasos, para confirmar entre medias:
 // prepararCalculoJornada solo lee; ejecutarCalculoJornada calcula y guarda.
 // `paraCopiar`: lee además los nombres de los grupos y si la jornada está archivada.
+// Orden de una división por su nombre: Primera, Segunda, Tercera… (sin
+// división, la primera; un nombre sin ordinal, detrás de todas, por su id).
+const ORDINALES_DIVISION = ['primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta', 'septima', 'octava', 'novena', 'decima'];
+function ordenDivision(id, nombre) {
+  if (id == null) return -1;
+  const n = String(nombre || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const k = ORDINALES_DIVISION.findIndex(o => n === o || n.startsWith(o + ' '));
+  return k >= 0 ? k : 1000 + Number(id);
+}
 const COLS_H2H_CALCULO = 'id, jornada, division_id, local_id, visitante_id, pts_local, pts_visitante, fantasy_local, fantasy_visitante';
 async function prepararCalculoJornada({ federacion, jornada, conTorneos, paraCopiar = false }) {
   const fedId = federacion.id;
@@ -14354,7 +14363,7 @@ async function prepararCalculoJornada({ federacion, jornada, conTorneos, paraCop
     nombre: `${nomDiv(c.division_id)} J${c.jornada_h2h}`, nombreDiv: nomDiv(c.division_id),
     div: c.division_id ?? null, jornadaH2H: c.jornada_h2h,
     ms: psLiga.filter(m => m.jornada === c.jornada_h2h && (m.division_id ?? null) === (c.division_id ?? null)),
-  })).filter(x => x.ms.length).sort((a, b) => (a.div ?? 0) - (b.div ?? 0));
+  })).filter(x => x.ms.length).sort((a, b) => ordenDivision(a.div, a.nombreDiv) - ordenDivision(b.div, b.nombreDiv));
 
   const porPuntos = f => f.tipo === 'grupos' && f.modo === 'puntos';
   const fases = comps.flatMap(comp => todasFases.filter(f => f.competicion_id === comp.id).map(fase => {
@@ -14515,8 +14524,9 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, esAdmin
 }
 
 // Texto "En directo" de todos los partidos de una jornada, para WhatsApp: la
-// Liga FILFA por división y cada torneo por fases (los torneos de consolación
-// antes que su principal; en cada torneo, la final la última). Numeración
+// Liga FILFA por división (Primera, Segunda…) y después cada torneo por fases
+// (de menos a más importante: los de consolación y al final su principal; en
+// cada torneo, la final la última). Numeración
 // seguida en todo el mensaje. Goles y, entre paréntesis, los puntos con la
 // ventaja local. `plan` = prepararCalculoJornada con `paraCopiar`.
 // Resultado: con la jornada archivada, el guardado ('?' si falta calcularlo);
@@ -14618,12 +14628,13 @@ async function textoEnDirectoJornada(plan, { federacion, participantes, guardado
       ap.items.push(linea(m.participante_local_id, m.participante_visitante_id, gL, gV, ...puntos, extra ? ` ${extra}` : ''));
     });
   }
-  // Torneos agrupados: los de consolación (en su orden) y, al final, el principal.
+  // Torneos agrupados: de menos a más importante. Primero los de consolación,
+  // del último del grupo al primero, y al final el principal.
   const claves = [...porTorneo.keys()];
   const grupoDe = k => { const { x } = porTorneo.get(k); return String(x.principal ? x.principal.id : x.comp.id); };
   const primeroDelGrupo = k => claves.findIndex(c => grupoDe(c) === grupoDe(k));
   claves.map((k, i) => ({ k, i })).sort((a, b) => primeroDelGrupo(a.k) - primeroDelGrupo(b.k)
-      || (porTorneo.get(a.k).x.principal ? 0 : 1) - (porTorneo.get(b.k).x.principal ? 0 : 1) || a.i - b.i)
+      || (porTorneo.get(a.k).x.principal ? 0 : 1) - (porTorneo.get(b.k).x.principal ? 0 : 1) || b.i - a.i)
     .forEach(({ k }) => {
       const { x, apartados } = porTorneo.get(k);
       // Dos fases con apartados del mismo nombre: se añade el de la fase.

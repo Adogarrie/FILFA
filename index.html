@@ -5842,14 +5842,17 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
     const plural = (n, t) => `${n} ${t}${n === 1 ? '' : 's'}`;
     setCalcPartidos({ jornada: j, trabajando: true });
     try {
-      const plan = await prepararCalculoJornada({ federacion, jornada: j, conTorneos: !isModerador });
+      const plan = await prepararCalculoJornada({ federacion, jornada: j, conTorneos: !isModerador, paraCopiar: true });
       if (!plan.hayPartidos) { fin(`no hay partidos asociados${isModerador ? ' en la Liga FILFA' : ''}.`); return; }
       if (!plan.hayPuntos) { fin('aún no hay puntos guardados; no se ha calculado nada.'); return; }
       const lista = plan.resumen.map(x => `• ${x.nombre}: ${x.porPuntos ? 'puntos de los grupos'
         : plural(x.n, 'partido') + (x.recalculados ? ` (${x.recalculados} con resultado, se recalcula${x.recalculados === 1 ? '' : 'n'})` : '')}`).join('\n');
       const avisoApl = aplazados.size ? `\n\n⚠️ Hay ${aplazados.size} jugador(es) aplazados: vuelve a calcular cuando tengan sus puntos.` : '';
       if (!window.confirm(`¿Calcular los partidos de la J${j}?\n\n${lista}\n\nSe usan los puntos YA GUARDADOS (lo que no hayas guardado no cuenta).${avisoApl}`)) { setCalcPartidos(null); return; }
-      const r = await ejecutarCalculoJornada(plan, { federacion, participantes, actorNombre, esAdmin: !isModerador });
+      const r = await ejecutarCalculoJornada(plan, { federacion, participantes, esAdmin: !isModerador });
+      // Resultados de la jornada al portapapeles, para pegarlos en WhatsApp.
+      const texto = await textoEnDirectoJornada(plan, { federacion, participantes, guardados: true });
+      if (texto) ponerEnPortapapeles(j, texto);
       fin([
         plural(r.cambiados, 'partido') + (r.cambiados === 1 ? ' actualizado' : ' actualizados'),
         r.sinCambios ? `${r.sinCambios} sin cambios` : '',
@@ -6226,7 +6229,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
           {recalculandoEst ? 'Recalculando…' : '📊 Recalcular estadísticas'}
         </button>
         <button onClick={calcularPartidosJornada} disabled={calcPartidos?.trabajando || guardando || cerrando}
-                title={`Calcula los partidos de la Liga FILFA${isModerador ? '' : ' y de los torneos'} que se juegan con esta jornada, con los puntos ya guardados`}
+                title={`Calcula los partidos de la Liga FILFA${isModerador ? '' : ' y de los torneos'} que se juegan con esta jornada, con los puntos ya guardados, y copia los resultados para WhatsApp`}
                 style={{background:'none', color:'#3b82f6', border:'1.5px solid #3b82f6', padding:'.55rem 1.1rem', borderRadius:9,
                         fontSize:'.9rem', fontWeight:700, cursor: calcPartidos?.trabajando ? 'wait' : 'pointer',
                         opacity: calcPartidos?.trabajando || guardando || cerrando ? .7 : 1}}>
@@ -6268,7 +6271,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       {!jornadaCerrada && (
         <p style={{fontSize:'.78rem', color:'var(--texto2)', textAlign:'right', marginTop:'-1rem', marginBottom:'1.5rem'}}>
           <strong>Guardar puntos</strong>: úsalo cada vez que metas o corrijas puntos (actualiza la clasificación).
-          {' '}<strong>Calcular partidos</strong>: saca los resultados de la Liga FILFA{isModerador ? '' : ' y los torneos'} con los puntos guardados.
+          {' '}<strong>Calcular partidos</strong>: saca los resultados de la Liga FILFA{isModerador ? '' : ' y los torneos'} con los puntos guardados y los copia para pegarlos en WhatsApp.
           {' '}<strong>Cerrar y archivar</strong>: solo al final, cuando todos los partidos tengan puntos guardados; congela las alineaciones.
         </p>
       )}
@@ -14380,6 +14383,8 @@ async function prepararCalculoJornada({ federacion, jornada, conTorneos, paraCop
     const suyos = new Set(gs.filter(g => g.fase_id === x.fase.id).map(g => g.id));
     x.equipos = [...new Set(porPuntos(x.fase) ? gps.filter(r => suyos.has(r.grupo_id)).map(r => r.participante_id)
       : x.ms.flatMap(m => [m.participante_local_id, m.participante_visitante_id]))];
+    if (porPuntos(x.fase)) x.gruposPts = gsPts.filter(g => suyos.has(g.id)).sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'))
+      .map(g => ({ nombre: g.nombre, pids: gps.filter(r => r.grupo_id === g.id).map(r => r.participante_id) }));
   });
   const torneos = fases.filter(x => x.equipos.length);
   const pids = [...new Set([...liga.flatMap(x => x.ms.flatMap(m => [m.local_id, m.visitante_id])), ...torneos.flatMap(x => x.equipos)])];
@@ -14395,15 +14400,15 @@ async function prepararCalculoJornada({ federacion, jornada, conTorneos, paraCop
 }
 
 // Calcula y guarda lo preparado. Solo escribe lo que cambia; si un partido
-// falla, los demás siguen. Al final, una sola vez: anuncio en el Tablón,
+// falla, los demás siguen. No publica en el Tablón: lo guardado queda en el
+// plan para copiarlo con textoEnDirectoJornada. Al final, una sola vez:
 // predicción de la Liga FILFA (solo el admin) y quiniela.
-async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNombre, esAdmin }) {
+async function ejecutarCalculoJornada(plan, { federacion, participantes, esAdmin }) {
   const { jornada, liga, torneos, vueltasExtra } = plan;
   const baremo = baremoDeLiga(federacion);
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p.nombre]));
   const nom = pid => nomMap[pid] || '?';
   const r = { cambiados: 0, sinCambios: 0, gruposPuntos: 0, penPendientes: 0, sinPuntos: [], fallos: [], avisos: [] };
-  const bloques = [];            // anuncio: un bloque por competición
   const jQuinielas = new Set();  // jornadas cuya quiniela hay que revisar
   let cambiaLiga = false;
   const tienePuntos = (pts, pids) => pids.some(pid => pts[pid] != null);
@@ -14421,25 +14426,23 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNo
       r.sinCambios += x.ms.length - cambios.length;
       // .select: sin permiso, Supabase no da error; solo devuelve 0 filas.
       const res = await Promise.all(cambios.map(c => sb.from('h2h_partidos').update(c.upd).eq('id', c.m.id).select('id')));
-      const lineas = [];
       cambios.forEach(({ m, upd }, i) => {
         if (res[i].error || !res[i].data?.length) {
           r.fallos.push(`${x.nombre}, ${nom(m.local_id)} – ${nom(m.visitante_id)}: ${res[i].error?.message || 'sin permiso para guardarlo'}`);
           return;
         }
         cambiaLiga = true;
-        if (numONull(m.pts_local) === upd.pts_local && numONull(m.pts_visitante) === upd.pts_visitante) { r.sinCambios++; return; }
-        r.cambiados++;
-        lineas.push(`${nom(m.local_id)} ${upd.pts_local}–${upd.pts_visitante} ${nom(m.visitante_id)}`);
+        const igual = numONull(m.pts_local) === upd.pts_local && numONull(m.pts_visitante) === upd.pts_visitante;
+        Object.assign(m, upd);
+        if (igual) r.sinCambios++; else r.cambiados++;
       });
-      if (lineas.length) bloques.push(`${x.nombre}\n${lineas.join('\n')}`);
     }
     if (cambiaLiga) jQuinielas.add(jornada);
   }
 
   // Torneos
   for (const x of torneos) {
-    const { fase } = x, lineas = [];
+    const { fase } = x;
     try {
       const pts = await plan.puntos(ambitoTorneo(federacion, x.comp.id));
       if (!tienePuntos(pts, x.equipos)) { r.sinPuntos.push(x.nombre); continue; }
@@ -14452,7 +14455,7 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNo
         const { error } = await sb.from('fases_competicion').update({ puntos }).eq('id', fase.id);
         if (error) { r.fallos.push(`${x.nombre}: ${error.message}`); continue; }
         r.gruposPuntos++;
-        lineas.push(`Puntos de la J${jornada} sumados a los grupos.`);
+        fase.puntos = puntos;
         continue;
       }
       const elim = fase.tipo === 'eliminatoria';
@@ -14475,11 +14478,11 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNo
           ps = ps.map(y => y.id === m.id ? m : y); // vuelve a su valor anterior
           return;
         }
+        Object.assign(m, upd);
+        Object.assign(x.partidos.find(y => y.id === m.id) || {}, upd);
         if (!cambia) { r.sinCambios++; return; }
         r.cambiados++;
         jQuinielas.add(jornada);
-        const pen = textoPenaltis(n, nom);
-        lineas.push(`${n.nombre ? `${n.nombre}: ` : ''}${nom(n.participante_local_id)} ${n.goles_local}–${n.goles_visitante} ${nom(n.participante_visitante_id)}${pen ? ` ${pen}` : ''}`);
         // La ida cambia el global: si la vuelta (de otra jornada) ya estaba calculada, su tanda puede cambiar.
         const vuelta = elim && n.partido_n === 1 && ps.find(y => y.cruce_id === n.cruce_id && y.partido_n === 2);
         if (vuelta && partidoJugado(vuelta) && vuelta.jornada_fantasy !== jornada && rondaElim(fase, n.ronda)?.penaltis)
@@ -14492,17 +14495,15 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNo
           fase, fedId: federacion.id, compNombre: x.comp.nombre, nom,
           flash: t => (/^Error: /.test(t) ? r.fallos : r.avisos).push(`${x.nombre}: ${t.replace(/^(Error|Aviso): /, '')}`),
           setPartidos: f => { ps = f(ps); }, setCruces: f => { cs = f(cs); },
-          anunciar: t => lineas.push(t), resolverQuiniela: j => jQuinielas.add(j),
+          anunciar: () => {}, resolverQuiniela: j => jQuinielas.add(j),
         });
         const ids = new Set(x.ms.map(m => m.cruce_id));
         for (const c0 of x.cruces.filter(c => ids.has(c.id)).sort((a, b) => a.ronda - b.ronda || a.posicion - b.posicion))
           await actualizarCruce(cs.find(c => c.id === c0.id) || c0, ps, cs);
       }
     } catch (e) { r.fallos.push(`${x.nombre}: ${e.message}`); }
-    finally { if (lineas.length) bloques.push(`${x.nombre}\n${lineas.join('\n')}`); }
   }
 
-  if (bloques.length) publicar(federacion.id, 'admin', `⚡ Resultados de la J${jornada}\n\n${bloques.join('\n\n')}`, actorNombre);
   // Predicción en segundo plano, con el calendario completo ya actualizado.
   if (cambiaLiga && esAdmin) {
     obtenerTodasLasFilas(() => sb.from('h2h_partidos').select(COLS_H2H_CALCULO).eq('federacion_id', federacion.id).order('jornada').order('id'))
@@ -14514,86 +14515,125 @@ async function ejecutarCalculoJornada(plan, { federacion, participantes, actorNo
 }
 
 // Texto "En directo" de todos los partidos de una jornada, para WhatsApp: la
-// Liga FILFA por división y cada torneo por fases. `plan` = prepararCalculoJornada
-// con `paraCopiar`. Goles y, entre paréntesis, los puntos con la ventaja local.
-// Jornada abierta: se calcula con los puntos guardados ahora (sin puntos, el
-// marcador inicial). Archivada: el resultado guardado ('?' si falta calcularlo).
-// Devuelve '' si no hay partidos.
-async function textoEnDirectoJornada(plan, { federacion, participantes }) {
+// Liga FILFA por división y cada torneo por fases (los torneos de consolación
+// antes que su principal; en cada torneo, la final la última). Numeración
+// seguida en todo el mensaje. Goles y, entre paréntesis, los puntos con la
+// ventaja local. `plan` = prepararCalculoJornada con `paraCopiar`.
+// Resultado: con la jornada archivada, el guardado ('?' si falta calcularlo);
+// abierta, el calculado con los puntos guardados ahora (sin puntos, el marcador
+// inicial). `guardados` (tras "Calcular partidos"): el guardado si lo hay.
+// Devuelve '' si no hay nada que copiar.
+async function textoEnDirectoJornada(plan, { federacion, participantes, guardados = false }) {
   const { jornada, liga, torneos, vueltasExtra, archivada, hayPuntos, nombreGrupo } = plan;
   const baremo = baremoDeLiga(federacion);
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p.nombre]));
   const nom = pid => nomMap[pid] || '—';
-  const linea = (i, L, V, gL, gV, ptL, ptV, extra = '') => {
+  // Las líneas se numeran al escribirlas, en el orden final del mensaje.
+  let n = 0;
+  const linea = (L, V, gL, gV, ptL, ptV, extra = '') => () => {
     const par = v => v === undefined ? '' : ` (${v ?? '?'})`;
-    return `${i + 1}. ${nom(L)} ${gL ?? '?'}${par(ptL)} - ${gV ?? '?'}${par(ptV)} ${nom(V)}${extra}`;
+    return `${++n}. ${nom(L)} ${gL ?? '?'}${par(ptL)} - ${gV ?? '?'}${par(ptV)} ${nom(V)}${extra}`;
   };
-  // Puntos a mostrar: con la jornada abierta, los actuales (0 si aún no hay);
-  // archivada, los guardados con el resultado y, si no los tiene, los actuales.
-  const aMostrar = (guardado, actual, ventaja) => {
-    const v = archivada ? guardado ?? actual : actual ?? 0;
+  const usaGuardado = res => archivada || (guardados && res != null);
+  // Puntos a mostrar: con el resultado guardado, los guardados con él (y, si no
+  // los tiene, los actuales); calculado ahora, los actuales (0 si aún no hay).
+  const aMostrar = (guardado, actual, ventaja, conGuardado) => {
+    const v = conGuardado ? guardado ?? actual : actual ?? 0;
     return v == null ? null : Math.round(Number(v) + ventaja);
   };
-  const bloques = [`*EN DIRECTO J${jornada}*`];
+  const bloques = [];
 
   if (liga.length) {
     const pts = await plan.puntos(ambitoH2H(federacion));
     liga.forEach(x => {
       const ventaja = ventajaLiga(federacion, x.jornadaH2H, x.div, vueltasExtra);
-      bloques.push([`*${x.nombreDiv.toUpperCase()} · J${x.jornadaH2H}*`, ...x.ms.map((m, i) => {
-        const [gL, gV] = archivada ? [m.pts_local, m.pts_visitante]
+      bloques.push({ titulo: `${x.nombreDiv.toUpperCase()} · J${x.jornadaH2H}`, apartados: [{ titulo: '', items: x.ms.map(m => {
+        const g = usaGuardado(m.pts_local);
+        const [gL, gV] = g ? [m.pts_local, m.pts_visitante]
           : [ptsToGoles((pts[m.local_id] ?? 0) + ventaja, baremo), ptsToGoles(pts[m.visitante_id] ?? 0, baremo)];
-        return linea(i, m.local_id, m.visitante_id, gL, gV, aMostrar(m.fantasy_local, pts[m.local_id], ventaja), aMostrar(m.fantasy_visitante, pts[m.visitante_id], 0));
-      })].join('\n'));
+        return linea(m.local_id, m.visitante_id, gL, gV, aMostrar(m.fantasy_local, pts[m.local_id], ventaja, g), aMostrar(m.fantasy_visitante, pts[m.visitante_id], 0, g));
+      }) }] });
     });
   }
 
-  // Apartados de un torneo: { titulo, fase, ultimo, lineas } en orden.
+  // Apartados de cada torneo: { titulo, fase, orden: [tipo, n], items }.
+  // orden: 0 = rondas del cuadro y demás, por ronda; 1 = puestos de
+  // clasificación, del más bajo al más alto; 2 = la final.
   const porTorneo = new Map();
-  for (const x of torneos.filter(t => t.ms.length)) {
+  const apartadosDe = x => {
+    if (!porTorneo.has(x.comp.id)) porTorneo.set(x.comp.id, { x, apartados: [] });
+    return porTorneo.get(x.comp.id).apartados;
+  };
+  for (const x of torneos) {
     const { fase } = x, elim = fase.tipo === 'eliminatoria';
     const pts = await plan.puntos(ambitoTorneo(federacion, x.comp.id));
+    const apartados = apartadosDe(x);
+    if (!x.ms.length) {
+      // Grupos por puntos: clasificación de cada grupo con los puntos de la jornada.
+      const js = [...new Set([...(fase.jornadas || []).map(Number), jornada])].sort((a, b) => a - b);
+      const guardadosFase = fase.puntos || {};
+      (x.gruposPts || []).forEach(g => {
+        const puntos = Object.fromEntries(g.pids.map(pid => {
+          const ant = guardadosFase[pid] || {};
+          const v = (archivada || guardados) && ant[jornada] != null ? Number(ant[jornada]) : pts[pid] ?? 0;
+          return [pid, { ...ant, [jornada]: v }];
+        }));
+        const filas = clasificacionGrupoPuntos(g.pids, js, puntos);
+        apartados.push({ titulo: g.nombre || fase.nombre, fase, orden: [0, 0], items: filas.map((f, i) => () =>
+          `${i + 1}.º ${nom(f.pid)} ${fmtPtsCronica(puntos[f.pid][jornada])} (total ${fmtPtsCronica(f.total)})`) });
+      });
+      continue;
+    }
     const decideTanda = tandaSegunFase(fase), rFinal = elim ? rondaFinalElim(fase) : 0;
     const posicion = m => x.cruces.find(c => c.id === m.cruce_id)?.posicion ?? 0;
     const apartado = m => {
       if (elim) {
-        const rd = rondaElim(fase, m.ronda);
-        return { titulo: `${rd?.nombre || `Ronda ${m.ronda}`}${rd?.formato === 'ida_vuelta' ? ` · ${m.partido_n === 2 ? 'Vuelta' : 'Ida'}` : ''}`, ultimo: m.ronda === rFinal };
+        const rd = rondaElim(fase, m.ronda), cl = clasifRonda(fase, m.ronda);
+        return { titulo: `${rd?.nombre || `Ronda ${m.ronda}`}${rd?.formato === 'ida_vuelta' ? ` · ${m.partido_n === 2 ? 'Vuelta' : 'Ida'}` : ''}`,
+                 orden: m.ronda === rFinal ? [2, 0] : cl ? [1, -(parseInt(cl.puesto) || 0)] : [0, m.ronda] };
       }
-      if (fase.tipo === 'sueltos') return { titulo: m.nombre || fase.nombre, ultimo: /^\s*(gran )?final\s*$/i.test(m.nombre || '') };
+      if (fase.tipo === 'sueltos') return { titulo: m.nombre || fase.nombre, orden: [/^\s*(gran )?final\s*$/i.test(m.nombre || '') ? 2 : 0, 0] };
       const g = nombreGrupo[m.grupo_id];
-      return { titulo: `${g ? `${g} · ` : ''}Ronda ${m.ronda}`, ultimo: false };
+      return { titulo: `${g ? `${g} · ` : ''}Ronda ${m.ronda}`, orden: [0, 0] };
     };
     const orden = [...x.ms].sort((a, b) => String(nombreGrupo[a.grupo_id] || '').localeCompare(String(nombreGrupo[b.grupo_id] || ''), 'es')
                                            || porRondaEIda(a, b) || posicion(a) - posicion(b));
-    if (!porTorneo.has(x.comp.id)) porTorneo.set(x.comp.id, { x, apartados: [] });
-    const { apartados } = porTorneo.get(x.comp.id);
     let ps = x.partidos;
     orden.forEach(m => {
+      const g = usaGuardado(m.goles_local);
       let gL = m.goles_local, gV = m.goles_visitante, extra;
-      if (archivada) extra = textoPenaltis(m, nom, '-') || (penaltisPendientes(m, fase, ps) ? '(penaltis pendientes)' : '');
+      if (g) extra = textoPenaltis(m, nom, '-');
       else {
         [gL, gV] = golesTorneo(m, fase, pts, baremo);
-        extra = hayPuntos && decideTanda(m, gL, gV, ps) ? textoPenaltis(m, nom, '-') || '(penaltis pendientes)' : '';
+        // Con la tanda pendiente no se añade nada; si ya estaba resuelta (jornada reabierta), se muestra.
+        extra = hayPuntos && decideTanda(m, gL, gV, ps) ? textoPenaltis(m, nom, '-') : '';
         ps = ps.map(y => y.id === m.id ? { ...y, goles_local: gL, goles_visitante: gV } : y);
       }
-      const { titulo, ultimo } = apartado(m);
+      const { titulo, orden: o } = apartado(m);
       let ap = apartados.find(a => a.fase === fase && a.titulo === titulo);
-      if (!ap) apartados.push(ap = { titulo, fase, ultimo, lineas: [] });
+      if (!ap) apartados.push(ap = { titulo, fase, orden: o, items: [] });
       // Modo Liga Fantástica: el resultado ya son los puntos y no se repiten.
       const puntos = fase.modo === 'puntos' ? [undefined, undefined]
-        : [aMostrar(m.fantasy_local, pts[m.participante_local_id], ventajaLocal(fase, m)), aMostrar(m.fantasy_visitante, pts[m.participante_visitante_id], 0)];
-      ap.lineas.push(linea(ap.lineas.length, m.participante_local_id, m.participante_visitante_id, gL, gV, ...puntos, extra ? ` ${extra}` : ''));
+        : [aMostrar(m.fantasy_local, pts[m.participante_local_id], ventajaLocal(fase, m), g), aMostrar(m.fantasy_visitante, pts[m.participante_visitante_id], 0, g)];
+      ap.items.push(linea(m.participante_local_id, m.participante_visitante_id, gL, gV, ...puntos, extra ? ` ${extra}` : ''));
     });
   }
-  porTorneo.forEach(({ x, apartados }) => {
-    const titulo = `${x.principal ? `${x.principal.nombre.toUpperCase()} · ${x.comp.nombre}` : x.comp.nombre.toUpperCase()}`;
-    // La final, la última. Dos fases con apartados del mismo nombre: se añade el de la fase.
-    const ord = [...apartados.filter(a => !a.ultimo), ...apartados.filter(a => a.ultimo)];
-    bloques.push([`*${titulo}*`, ...ord.map(a =>
-      `_${apartados.some(b => b !== a && b.titulo === a.titulo) ? `${a.fase.nombre} · ` : ''}${a.titulo}_\n${a.lineas.join('\n')}`)].join('\n'));
-  });
-  return bloques.length > 1 ? bloques.join('\n\n') : '';
+  // Torneos agrupados: los de consolación (en su orden) y, al final, el principal.
+  const claves = [...porTorneo.keys()];
+  const grupoDe = k => { const { x } = porTorneo.get(k); return String(x.principal ? x.principal.id : x.comp.id); };
+  const primeroDelGrupo = k => claves.findIndex(c => grupoDe(c) === grupoDe(k));
+  claves.map((k, i) => ({ k, i })).sort((a, b) => primeroDelGrupo(a.k) - primeroDelGrupo(b.k)
+      || (porTorneo.get(a.k).x.principal ? 0 : 1) - (porTorneo.get(b.k).x.principal ? 0 : 1) || a.i - b.i)
+    .forEach(({ k }) => {
+      const { x, apartados } = porTorneo.get(k);
+      // Dos fases con apartados del mismo nombre: se añade el de la fase.
+      const ord = apartados.map((a, i) => ({ a, i })).sort((p, q) => p.a.orden[0] - q.a.orden[0] || p.a.orden[1] - q.a.orden[1] || p.i - q.i)
+        .map(({ a }) => ({ ...a, titulo: `${apartados.some(b => b !== a && b.titulo === a.titulo) ? `${a.fase.nombre} · ` : ''}${a.titulo}` }));
+      if (ord.length) bloques.push({ titulo: x.comp.nombre.toUpperCase(), apartados: ord });
+    });
+  if (!bloques.length) return '';
+  return [`EN DIRECTO J${jornada}`, ...bloques.map(b => `${b.titulo}\n${b.apartados.map(a =>
+    [a.titulo, ...a.items.map(f => f())].filter(Boolean).join('\n')).join('\n\n')}`)].join('\n\n');
 }
 
 function AdminCompeticiones({ federacion, participantes, actorNombre, onFederacionUpdate }) {
@@ -15190,7 +15230,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
       const gL = m.goles_local ?? '?';
       const gV = m.goles_visitante ?? '?';
       const pen = textoPenaltis(m, pid => nomMap[pid] || '—', '-');
-      const tPen = pen ? ` ${pen}` : penaltisPendientes(m, faseAct, partidos) ? ' (penaltis pendientes)' : '';
+      const tPen = pen ? ` ${pen}` : '';
       if (esPuntos) { lineas.push(`${i + 1}. ${nL} ${gL} - ${gV} ${nV}${tPen}`); return; }
       const pL = ptsMap[m.participante_local_id]    != null ? Math.round(ptsMap[m.participante_local_id] + ventajaLocal(faseAct, m)) : '?';
       const pV = ptsMap[m.participante_visitante_id] != null ? Math.round(ptsMap[m.participante_visitante_id]) : '?';
@@ -18619,7 +18659,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
         secciones.push({ titulo: fase.nombre, lineas: partidos.filter(p => p.fase_id === fase.id).map(m => {
           const res = resPartido(m);
           const pen = textoPenaltis(m, nom, '-');
-          const tPen = pen ? ` ${pen}` : penaltisPendientes(m, fase, partidos) ? ' _(penaltis pendientes)_' : '';
+          const tPen = pen ? ` ${pen}` : '';
           return `${m.nombre ? `${m.nombre}: ` : ''}${nom(m.participante_local_id)} ${res ? `*${fmtNumWA(res.gL)}-${fmtNumWA(res.gV)}*` : 'vs'} ${nom(m.participante_visitante_id)}${tPen}${!res && m.jornada_fantasy ? ` _(J${m.jornada_fantasy})_` : ''}`;
         }) });
       }
@@ -25566,8 +25606,8 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Descargar Excel', 'El admin puede descargar los datos de cada competición en formato Excel (.xlsx) usando el botón ⬇ Excel de las pestañas de Liga Fantástica, Liga FILFA y Torneos. Cada archivo incluye varias hojas: clasificación, estadísticas, calendario y —en Liga Fantástica— también la clasificación por jornada.'],
         ['Logros', 'Los logros se activan o desactivan en Admin → Liga FILFA (requiere tener la Liga FILFA activada). Se recalculan solos al calcular una jornada H2H y al guardar resultados de Liga FILFA; en ese mismo momento se actualiza el progreso que ven los equipos. Con el botón "🏆 Recalcular logros" se puede forzar el recálculo, por ejemplo tras corregir puntos de una jornada. Si el recálculo no puede leer todos los datos, se cancela sin guardar nada y se muestra el error. Al reiniciar la temporada, los logros conseguidos se conservan y el progreso se borra.'],
         ['Jugadores destacados', 'Las estadísticas de jugadores destacados (Equipos y Liga Fantástica → Estadísticas) y la clasificación de jugadores (Competiciones → 🏅 Jugadores) se recalculan solas al cerrar, reabrir o editar una jornada en Admin → Pts Jugadores. El botón "📊 Recalcular estadísticas" de esa misma pantalla permite forzarlo. Solo cuentan las jornadas cerradas, así que conviene cerrar cada jornada cuando sus puntos sean definitivos. Al reiniciar la temporada se borran.'],
-        ['Calcular todos los partidos de una jornada', 'En Admin → Pts Jugadores, "⚡ Calcular partidos" calcula de una vez la Liga FILFA y todos los torneos que se juegan con la jornada elegida, con los puntos ya guardados, y publica un único anuncio. Puedes repetirlo: solo se escribe lo que cambia. Los moderadores calculan solo la Liga FILFA. Los empates con penaltis quedan pendientes hasta cerrar la jornada: ciérrala y vuelve a pulsar.'],
-        ['Copiar en directo todos los partidos de una jornada', 'En Admin → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada.'],
+        ['Calcular todos los partidos de una jornada', 'En Admin → Pts Jugadores, "⚡ Calcular partidos" calcula de una vez la Liga FILFA y todos los torneos que se juegan con la jornada elegida, con los puntos ya guardados, y copia todos los resultados para pegarlos en WhatsApp (no publica en el Tablón). Puedes repetirlo: solo se escribe lo que cambia. Los moderadores calculan solo la Liga FILFA. Los empates con penaltis quedan pendientes hasta cerrar la jornada: ciérrala y vuelve a pulsar.'],
+        ['Copiar en directo todos los partidos de una jornada', 'En Admin → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada. Los grupos por puntos salen con su clasificación y los puntos de la jornada.'],
         ['Predicción de la Liga Fantástica', 'El botón "🔄 Recalcular predicción" de Liga Fantástica → 🔮 Predicción solo lo ve el admin (los moderadores no pueden recalcularla). Simula en tu navegador el resto de la temporada con los puntos existentes y guarda el resultado para que lo vea toda la liga. Se recalcula sola cuando el admin cierra una jornada (🔒 Cerrar y archivar); si la cierra un moderador no, y conviene pulsar el botón después (si no, los usuarios verán un aviso de que está desactualizada). Al reiniciar la temporada se borra.'],
         ['Palmarés', 'Al reiniciar la temporada (Admin → Mi Federación) la app calcula el palmarés de la que termina: la clasificación final de la Liga Fantástica, de cada división de la Liga FILFA (con sus desempates) y de la quiniela, la ronda que alcanzó cada equipo en cada torneo y los récords. Antes de confirmar puedes ponerle nombre a la temporada, revisar los puestos y las rondas (⚠️ = no se pudo deducir del todo), marcar ascensos y descensos y quitar competiciones. El palmarés se guarda en el mismo paso que el reinicio: si algo falla, no se reinicia nada. Se publica un resumen con los campeones en el Tablón.'],
         ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎).'],

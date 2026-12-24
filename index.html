@@ -15045,6 +15045,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   const [faseSel, setFaseSel]     = useState(null);
   const [showNewComp, setShowNewComp]   = useState(false);
   const [newCompName, setNewCompName]   = useState('');
+  const [newCompTipo, setNewCompTipo]   = useState('');   // '' normal · 'consolacion' · id del torneo principal
   const [showNewFase, setShowNewFase]   = useState(false);
   const [newFaseName, setNewFaseName]   = useState('');
   const [newFaseTipo, setNewFaseTipo]   = useState('grupos');
@@ -15154,14 +15155,21 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
 
   const crearComp = async () => {
     if (!newCompName.trim()) return;
+    // Consolación: suelta ('consolacion') o dentro de un torneo principal (su id).
+    const pr = newCompTipo && newCompTipo !== 'consolacion' ? comps.find(c => String(c.id) === String(newCompTipo)) : null;
+    const extra = !newCompTipo ? {} : {
+      consolacion: true,
+      ...(pr ? { torneo_principal_id: pr.id, orden_grupo: Math.max(0, ...gruposT.hijosDe(pr.id).map(c => c.orden_grupo ?? 0)) + 1 } : {}),
+    };
     setBusy(true);
     const { data, error } = await sb.from('competiciones').insert({
-      federacion_id: fedId, nombre: newCompName.trim(), created_by_nombre: actorNombre,
+      federacion_id: fedId, nombre: newCompName.trim(), created_by_nombre: actorNombre, ...extra,
     }).select().single();
     if (!error) {
-      await publicar(fedId, 'admin', `Nueva competición creada: "${newCompName.trim()}"`, actorNombre);
-      setComps(p => [...p, data]); setNewCompName(''); setShowNewComp(false);
-    } else flash('Error: ' + error.message);
+      const tipoTxt = pr ? ` (consolación de "${pr.nombre}")` : newCompTipo ? ' (torneo de consolación)' : '';
+      await publicar(fedId, 'admin', `Nueva competición creada: "${newCompName.trim()}"${tipoTxt}`, actorNombre);
+      setComps(p => [...p, data]); setNewCompName(''); setNewCompTipo(''); setShowNewComp(false);
+    } else flash('Error: ' + (/consolacion/.test(error.message) ? 'falta ejecutar supabase_torneo_consolacion.sql en Supabase.' : errorGrupo(error)));
     setBusy(false);
   };
   const toggleConsolacion = async () => {
@@ -15679,8 +15687,14 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
             <input placeholder="Nombre de la competición" value={newCompName}
               onChange={e=>setNewCompName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&crearComp()}
               style={{...inp, flex:1, minWidth:180}} />
+            <select value={newCompTipo} onChange={e => setNewCompTipo(e.target.value)} title="Un torneo de consolación no da los logros de Pasar ronda, Remontada, Campeón ni Finalista"
+                    style={{...inp, padding:'.3rem .4rem', fontSize:'.84rem', maxWidth:'100%'}}>
+              <option value="">Torneo normal</option>
+              <option value="consolacion">🩹 Consolación (independiente)</option>
+              {!sinColGrupo && gruposT.principales.filter(c => !c.consolacion).map(c => <option key={c.id} value={c.id}>🩹 Consolación de {c.nombre}</option>)}
+            </select>
             <button disabled={busy} className="btn-ok" onClick={crearComp}>Crear</button>
-            <button className="btn-cancel" onClick={()=>{setShowNewComp(false);setNewCompName('');}}>Cancelar</button>
+            <button className="btn-cancel" onClick={()=>{setShowNewComp(false);setNewCompName('');setNewCompTipo('');}}>Cancelar</button>
           </div>
         ) : (
           <button style={{...sBtn, marginTop:'.5rem'}} onClick={()=>setShowNewComp(true)}>+ Nueva competición</button>
@@ -17609,7 +17623,7 @@ function datosCierrePalmares(v) {
 }
 
 // Formulario de una competición nueva con su clasificación pegada como lista.
-function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, onQuitar }) {
+function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, onQuitar, principales = [] }) {
   const entradas = parsearListaPalmares(valor.lista, valor.tipo, participantes);
   const nombreFijo = valor.tipo === 'fantasy' || valor.tipo === 'quiniela';
   const cambiarTipo = tipo => onChange({ ...valor, tipo,
@@ -17628,6 +17642,13 @@ function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, 
         </>}
         <input type="number" min="0" placeholder="Nº equipos" value={valor.participantes}
                onChange={e => onChange({ ...valor, participantes: e.target.value })} style={{...inpPalmares, width:92}} />
+        {valor.tipo === 'torneo' && principales.length > 0 && (
+          <select value={principales.includes(valor.principal) ? valor.principal : ''} onChange={e => onChange({ ...valor, principal: e.target.value })}
+                  title="Torneo de consolación: sale debajo de su torneo principal y ganarlo no cuenta como título" style={inpPalmares}>
+            <option value="">Torneo principal</option>
+            {principales.map(n => <option key={n} value={n}>🩹 Consolación de {n}</option>)}
+          </select>
+        )}
         {onQuitar && <button onClick={onQuitar} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>}
       </div>
       <textarea value={valor.lista} rows={4} onChange={e => onChange({ ...valor, lista: e.target.value })}
@@ -17648,9 +17669,10 @@ function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, 
     </div>
   );
 }
-const compVaciaPalmares = () => ({ tipo: 'torneo', nombre: '', participantes: '', lista: '' });
+const compVaciaPalmares = () => ({ tipo: 'torneo', nombre: '', participantes: '', lista: '', principal: '' });
 const compNuevaADatos = (c, participantes, i) => ({
   tipo: c.tipo, nombre: c.nombre.trim(), orden: i + 1,
+  ...(c.tipo === 'torneo' && c.principal?.trim() ? { principal: c.principal.trim() } : {}),
   participantes: c.participantes === '' ? null : Number(c.participantes),
   entradas: parsearListaPalmares(c.lista, c.tipo, participantes),
 });
@@ -18217,8 +18239,12 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     const comps = nueva.comps.filter(c => c.lista.trim());
     if (!nueva.nombre.trim()) { flash(setMsgNueva, 'Error: escribe el nombre de la temporada'); return; }
     if (comps.some(c => !c.nombre.trim())) { flash(setMsgNueva, 'Error: falta el nombre de alguna competición'); return; }
+    // Consolación: solo si su principal es otro torneo de esta temporada que no sea a su vez consolación.
+    const principalOk = c => c.tipo === 'torneo' && c.principal && c.principal.trim() !== c.nombre.trim()
+      && comps.some(x => x !== c && x.tipo === 'torneo' && x.nombre.trim() === c.principal.trim() && !x.principal);
     const { error } = await sb.rpc('guardar_palmares_temporada', { p_federacion_id: fedId, p_datos: {
-      temporada: nueva.nombre.trim(), competiciones: comps.map((c, i) => compNuevaADatos(c, participantes, i)), records: [] } });
+      temporada: nueva.nombre.trim(), records: [],
+      competiciones: comps.map((c, i) => compNuevaADatos(principalOk(c) ? c : { ...c, principal: '' }, participantes, i)) } });
     if (error) { flash(setMsgNueva, errorPalmares(error)); return; }
     publicar(fedId, 'admin', `🏛️ Temporada ${nueva.nombre.trim()} añadida al palmarés.`, actorNombre);
     setNueva({ nombre: '', comps: [compVaciaPalmares()] });
@@ -18253,13 +18279,20 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     if (error) { alert(errorPalmares(error)); return; }
     recargar();
   };
+  const cambiarPrincipalPalmares = async (c, val) => {
+    const { error } = await sb.from('palmares_competiciones').update({ principal_id: val ? Number(val) : null }).eq('id', c.id);
+    if (error) { alert(errorPalmares(error)); return; }
+    recargar();
+  };
   const guardarCompExtra = async () => {
     const { temporada_id, ...c } = compExtra;
     if (!c.nombre.trim()) { alert('Falta el nombre de la competición'); return; }
     const d = compNuevaADatos(c, participantes, 0);
     const orden = Math.max(0, ...datos.competiciones.filter(x => x.temporada_id === temporada_id).map(x => x.orden)) + 1;
+    const principal = d.principal ? datos.competiciones.find(x => x.temporada_id === temporada_id && x.tipo === 'torneo' && x.nombre === d.principal) : null;
     const { data: nuevaC, error } = await sb.from('palmares_competiciones').insert({
       temporada_id, federacion_id: fedId, tipo: d.tipo, nombre: d.nombre, orden, participantes: d.participantes,
+      ...(principal ? { principal_id: principal.id } : {}),
     }).select('id').single();
     if (error) { alert(error.code === '23505' ? 'Esa competición ya está en esta temporada.' : errorPalmares(error)); return; }
     if (d.entradas.length) {
@@ -18403,6 +18436,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
         </div>
         {nueva.comps.map((c, i) => (
           <NuevaCompeticionPalmares key={i} participantes={participantes} divisiones={divisiones} valor={c}
+            principales={[...new Set(nueva.comps.filter((x, k) => k !== i && x.tipo === 'torneo' && x.nombre.trim() && !x.principal).map(x => x.nombre.trim()))]}
             onChange={v => setNueva(n => ({ ...n, comps: n.comps.map((x, k) => k === i ? v : x) }))}
             onQuitar={nueva.comps.length > 1 ? () => setNueva(n => ({ ...n, comps: n.comps.filter((_, k) => k !== i) })) : null} />
         ))}
@@ -18424,7 +18458,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
         </div>
         {datos.temporadas.length === 0 && <p style={{fontSize:'.85rem', color:'var(--texto2)'}}>Todavía no hay ninguna.</p>}
         {datos.temporadas.map(t => {
-          const comps = datos.competiciones.filter(c => c.temporada_id === t.id).sort((a, b) => a.orden - b.orden);
+          const comps = ordenarCompsPalmares(datos.competiciones.filter(c => c.temporada_id === t.id));
           const rs = datos.records.filter(r => r.temporada_id === t.id);
           const pend = pendientesTemporada(t);
           const barraGuardar = (pend.n > 0 || msgTemp[t.id]) && (
@@ -18467,12 +18501,25 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                         <div style={{...h3, display:'flex', gap:'.5rem', flexWrap:'wrap', alignItems:'baseline'}}>
                           <button onClick={() => toggleComp(c.id)} aria-expanded={compAbiertas.has(c.id)}
                                   style={{background:'none', border:'none', cursor:'pointer', padding:0, fontWeight:700, fontSize:'.9rem', color:'var(--texto)', fontFamily:'inherit', textAlign:'left'}}>
-                            <span style={{color:'var(--texto2)', fontSize:'.8em'}}>{compAbiertas.has(c.id) ? '▾' : '▸'}</span> {PALMARES_ICONO[c.tipo]} {c.nombre}
+                            <span style={{color:'var(--texto2)', fontSize:'.8em'}}>{compAbiertas.has(c.id) ? '▾' : '▸'}</span> {esConsolacionPalmares(c) ? '🩹' : PALMARES_ICONO[c.tipo]} {c.nombre}
                           </button>
                           <span style={{fontWeight:400, fontSize:'.74rem', color:'var(--texto2)'}}>
                             {PALMARES_TIPOS[c.tipo]} · {es.length} equipos{c.puntos ? ' · tabla de puntos propia' : ''}
                             {!compAbiertas.has(c.id) && es.some(e => e.puesto === 1) ? ` · 🥇 ${es.filter(e => e.puesto === 1).map(e => e.equipo).join(' y ')}` : ''}
                           </span>
+                          {c.tipo === 'torneo' && (() => {
+                            const opciones = comps.filter(x => x.id !== c.id && x.tipo === 'torneo' && !esConsolacionPalmares(x));
+                            const tieneHijos = comps.some(x => x.principal_id === c.id);
+                            if (!opciones.length && !esConsolacionPalmares(c)) return null;
+                            return (
+                              <select value={c.principal_id ?? ''} disabled={tieneHijos} onChange={ev => cambiarPrincipalPalmares(c, ev.target.value)}
+                                      title={tieneHijos ? 'Tiene torneos de consolación: es un torneo principal' : 'Torneo de consolación: sale debajo de su principal y ganarlo no cuenta como título'}
+                                      style={{...inpPalmares, padding:'.15rem .3rem', fontSize:'.74rem', fontWeight:400}}>
+                                <option value="">{tieneHijos ? 'Torneo principal (con consolaciones)' : 'Torneo principal'}</option>
+                                {opciones.map(x => <option key={x.id} value={x.id}>🩹 Consolación de {x.nombre}</option>)}
+                              </select>
+                            );
+                          })()}
                           <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
                             <button onClick={() => { setCompAbiertas(a => new Set(a).add(c.id)); setTablaTemp(x => ({ ...x, [c.id]: tablaEd ? undefined : (c.puntos || { ...(federacion?.palmares_puntos?.[clavePalmares(c)] || {}) }) })); }}
                                     style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem'}}>
@@ -18504,6 +18551,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                   {compExtra?.temporada_id === t.id
                     ? <>
                         <NuevaCompeticionPalmares participantes={participantes} divisiones={divisiones} valor={compExtra}
+                                                  principales={comps.filter(x => x.tipo === 'torneo' && !esConsolacionPalmares(x)).map(x => x.nombre)}
                                                   onChange={v => setCompExtra({ ...v, temporada_id: t.id })} onQuitar={() => setCompExtra(null)} />
                         <button className="btn-ok" style={{marginBottom:'.6rem'}} onClick={guardarCompExtra}>Añadir competición</button>
                       </>
@@ -21046,9 +21094,12 @@ const PALMARES_ERRORES = {
   palmares_sin_temporada:    'Escribe el nombre de la temporada.',
   palmares_equipo_ajeno:     'Uno de los equipos no pertenece a esta federación.',
   no_autorizado:             'Solo el admin puede modificar el palmarés.',
+  palmares_consolacion_invalida: 'Una consolación tiene que colgar de un torneo principal de la misma temporada (un solo nivel: el principal no puede ser a su vez consolación).',
 };
 const errorPalmares = e => {
   const m = e?.message || String(e);
+  if (/principal_id/.test(m) && /does not exist|Could not find|schema cache/i.test(m))
+    return 'Falta ejecutar supabase_palmares_consolacion.sql en Supabase.';
   if (/palmares_|cerrar_temporada|guardar_palmares/.test(m) && /does not exist|Could not find|schema cache/i.test(m))
     return 'Falta ejecutar supabase_palmares.sql en Supabase.';
   const k = Object.keys(PALMARES_ERRORES).find(k => m.includes(k));
@@ -21058,6 +21109,18 @@ const errorPalmares = e => {
 const normPalmares = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 // Clave de la tabla de puntos general de una competición (federaciones.palmares_puntos).
 const clavePalmares = c => (c.tipo === 'fantasy' || c.tipo === 'quiniela') ? c.tipo : `${c.tipo}:${normPalmares(c.nombre)}`;
+// Torneo de consolación del palmarés: cuelga de un torneo principal de su
+// temporada (supabase_palmares_consolacion.sql). Ganarlo no cuenta como título.
+const esConsolacionPalmares = c => c?.principal_id != null;
+// Competiciones de una temporada en orden, cada consolación justo detrás de su principal.
+function ordenarCompsPalmares(comps) {
+  const ord = [...comps].sort((a, b) => a.orden - b.orden || a.id - b.id);
+  const ids = new Set(ord.map(c => c.id));
+  const res = [];
+  ord.filter(c => !esConsolacionPalmares(c) || !ids.has(c.principal_id))
+     .forEach(c => res.push(c, ...ord.filter(h => h.principal_id === c.id)));
+  return res;
+}
 const etiquetaPuesto = (c, puesto) => c.tipo !== 'torneo' ? (puesto === PUESTO_PARTICIPANTE ? 'Participante' : `${puesto}º`)
   : puesto > PUESTO_EXACTO ? `${ordinalPuesto(puesto - PUESTO_EXACTO)} puesto` : (PALMARES_RONDA[puesto] || `Ronda ${puesto}`);
 const tablaPuntosDe = (c, federacion) => c.puntos || federacion?.palmares_puntos?.[clavePalmares(c)] || {};
@@ -21109,7 +21172,9 @@ function cargarPalmares(fedId, forzar = false) {
   if (!forzar && c && Date.now() - c.t < PALMARES_CACHE_MS) return c.promesa;
   const promesa = Promise.all([
     sb.from('palmares_temporadas').select('id, nombre, origen').eq('federacion_id', fedId),
-    sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos').eq('federacion_id', fedId),
+    sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id').eq('federacion_id', fedId)
+      .then(r => r.error && /principal_id/.test(r.error.message || '')   // sin supabase_palmares_consolacion.sql
+        ? sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos').eq('federacion_id', fedId) : r),
     obtenerTodasLasFilas(() => sb.from('palmares')
       .select('id, competicion_id, puesto, participante_id, equipo, puntos_comp, movimiento, puntos_manual, detalle')
       .eq('federacion_id', fedId).order('id')),
@@ -21155,10 +21220,10 @@ function resumenPalmares(datos, federacion, participantes) {
     if (!c || !temps[c.temporada_id]) return;
     const k = claveEquipoPalmares(e, actuales, porNombre);
     const eq = equipos[k] = equipos[k] || { clave: k, participante_id: actuales[k] ? k : null, nombre: actuales[k]?.nombre || e.equipo,
-                                puntos: 0, titulos: 0, temporadas: new Set(), entradas: [] };
+                                puntos: 0, titulos: 0, consolaciones: 0, temporadas: new Set(), entradas: [] };
     const pts = puntosEntrada(e, c, federacion);
     eq.puntos += pts;
-    if (e.puesto === 1) eq.titulos++;
+    if (e.puesto === 1) { if (esConsolacionPalmares(c)) eq.consolaciones++; else eq.titulos++; }
     eq.temporadas.add(c.temporada_id);
     eq.entradas.push({ ...e, comp: c, temporada: temps[c.temporada_id], pts });
   });
@@ -21536,15 +21601,16 @@ function CabeceraPlegable({ abierta, onToggle, children, grande }) {
 }
 
 // Una competición de una temporada: plegada muestra el campeón; desplegada, la clasificación completa.
-function CompeticionPalmares({ comp, entradas, miParticipanteId }) {
+function CompeticionPalmares({ comp, entradas, miParticipanteId, principal }) {
   const [abierta, setAbierta] = useState(false);
   const orden = [...entradas].sort((a, b) => rangoPuesto(comp, a.puesto) - rangoPuesto(comp, b.puesto) || a.equipo.localeCompare(b.equipo, 'es'));
   const campeones = orden.filter(e => e.puesto === 1).map(e => e.equipo).join(' y ');
   const gris = {fontWeight:400, fontSize:'.75rem', color:'var(--texto2)'};
   return (
-    <div style={{borderTop:'1px solid var(--gris)'}}>
+    <div style={{borderTop:'1px solid var(--gris)', marginLeft: esConsolacionPalmares(comp) ? '1.3rem' : undefined}}>
       <CabeceraPlegable abierta={abierta} onToggle={() => setAbierta(!abierta)}>
-        {PALMARES_ICONO[comp.tipo]} {comp.nombre}
+        {esConsolacionPalmares(comp) ? '🩹' : PALMARES_ICONO[comp.tipo]} {comp.nombre}
+        {esConsolacionPalmares(comp) && principal && <span style={gris}> · consolación de {principal}</span>}
         {comp.tipo === 'liga' && comp.nombre !== 'Liga FILFA' && <span style={gris}> · Liga FILFA</span>}
         {comp.participantes ? <span style={gris}> · {comp.participantes} equipos</span> : null}
         {!abierta && campeones && <span style={{...gris, fontSize:'.8rem'}}> · 🥇 {campeones}</span>}
@@ -21608,7 +21674,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
 
   const abiertas = tempAbiertas || new Set(datos.temporadas.slice(0, 1).map(t => t.id));
   const toggleTemporada = id => { const n = new Set(abiertas); n.has(id) ? n.delete(id) : n.add(id); setTempAbiertas(n); };
-  const compsDe = tid => datos.competiciones.filter(c => c.temporada_id === tid).sort((a, b) => a.orden - b.orden);
+  const compsDe = tid => ordenarCompsPalmares(datos.competiciones.filter(c => c.temporada_id === tid));
+  const nombreComp = id => datos.competiciones.find(c => c.id === id)?.nombre;
   const entradasDe = cid => datos.entradas.filter(e => e.competicion_id === cid);
   const subtab = (k, t) => (
     <button className={`tab ${vista === k ? 'active' : ''}`} onClick={() => setVista(k)}>{t}</button>
@@ -21648,7 +21715,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
             </CabeceraPlegable>
             {abierta && (
               <div style={{marginTop:'.6rem'}}>
-                {comps.map(c => <CompeticionPalmares key={c.id} comp={c} entradas={entradasDe(c.id)} miParticipanteId={miParticipanteId} />)}
+                {comps.map(c => <CompeticionPalmares key={c.id} comp={c} entradas={entradasDe(c.id)} miParticipanteId={miParticipanteId} principal={nombreComp(c.principal_id)} />)}
                 {comps.length === 0 && <p style={{fontSize:'.84rem', color:'var(--texto2)'}}>Sin competiciones registradas.</p>}
                 {rs.length > 0 && (
                   <details style={{borderTop:'1px solid var(--gris)', paddingTop:'.35rem'}}>
@@ -21665,8 +21732,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
       {vista === 'vitrina' && (
         <div className="card">
           <h2 style={{marginBottom:'.6rem'}}>Vitrina de títulos</h2>
-          {resumen.filter(eq => eq.titulos > 0).length === 0 && <div className="empty">Aún no hay títulos registrados.</div>}
-          {[...resumen].filter(eq => eq.titulos > 0)
+          {resumen.filter(eq => eq.titulos > 0 || eq.consolaciones > 0).length === 0 && <div className="empty">Aún no hay títulos registrados.</div>}
+          {[...resumen].filter(eq => eq.titulos > 0 || eq.consolaciones > 0)
             .sort((a, b) => b.titulos - a.titulos || b.puntos - a.puntos || a.nombre.localeCompare(b.nombre, 'es'))
             .map(eq => <VitrinaTitulos key={eq.clave} eq={eq} destacado={eq.participante_id === miParticipanteId} />)}
         </div>
@@ -21779,9 +21846,9 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
     resumen.forEach(eq => {
       const fila = m[eq.clave] = {};
       eq.entradas.forEach(e => {
-        const c = fila[e.comp.temporada_id] = fila[e.comp.temporada_id] || { pts: 0, titulos: 0, mov: null, entradas: [] };
+        const c = fila[e.comp.temporada_id] = fila[e.comp.temporada_id] || { pts: 0, titulos: 0, consol: 0, mov: null, entradas: [] };
         c.pts += e.pts;
-        if (e.puesto === 1) c.titulos++;
+        if (e.puesto === 1) { if (esConsolacionPalmares(e.comp)) c.consol++; else c.titulos++; }
         if (e.movimiento) c.mov = e.movimiento;
         c.entradas.push(e);
       });
@@ -21804,7 +21871,7 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
           {[0.1, 0.35, 0.65, 1].map(f => <span key={f} style={{width:16, height:12, borderRadius:3, ...color(f * celdas.max)}} />)}
           Más puntos
         </span>
-        <span>🏆 título</span><span>⬆️ ascenso · ⬇️ descenso</span><span>Pulsa una celda para ver el detalle</span>
+        <span>🏆 título · 🩹 consolación ganada</span><span>⬆️ ascenso · ⬇️ descenso</span><span>Pulsa una celda para ver el detalle</span>
       </div>
       <div style={{overflowX:'auto'}}>
         <table style={{borderCollapse:'separate', borderSpacing:2, fontSize:'.74rem'}}>
@@ -21839,7 +21906,7 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
                                     ...(c ? color(c.pts) || { background:'var(--fondo-sub)' } : { background:'transparent' }),
                                     boxShadow: activa ? '0 0 0 2px var(--texto)' : c?.titulos ? 'inset 0 0 0 2px var(--oro)' : undefined,
                                     fontWeight: c?.titulos ? 700 : 500}}>
-                          {c ? <>{c.titulos ? '🏆' : ''}{fmtNumPalmares(c.pts)}{c.mov === 'ascenso' ? '⬆️' : c.mov === 'descenso' ? '⬇️' : ''}</> : ''}
+                          {c ? <>{c.titulos ? '🏆' : c.consol ? '🩹' : ''}{fmtNumPalmares(c.pts)}{c.mov === 'ascenso' ? '⬆️' : c.mov === 'descenso' ? '⬇️' : ''}</> : ''}
                         </td>
                       );
                     })}
@@ -21852,7 +21919,7 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
                         <div style={{fontWeight:700, marginBottom:'.15rem'}}>{eq.nombre} · {temporadas.find(t => t.id === sel.tid)?.nombre}</div>
                         {abierta.entradas.map(e => (
                           <div key={e.id} style={{display:'flex', gap:'.6rem'}}>
-                            <span style={{flex:1}}>{PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} · {medallaPuesto(e.puesto, e.comp)} {etiquetaPuesto(e.comp, e.puesto)}
+                            <span style={{flex:1}}>{PALMARES_ICONO[e.comp.tipo]} {esConsolacionPalmares(e.comp) ? '🩹 ' : ''}{e.comp.nombre} · {medallaPuesto(e.puesto, e.comp)} {etiquetaPuesto(e.comp, e.puesto)}
                               {e.movimiento === 'ascenso' ? ' ⬆️' : e.movimiento === 'descenso' ? ' ⬇️' : ''}</span>
                             <span style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtNumPalmares(e.pts)} pts{e.puntos_manual != null ? ' ✎' : ''}</span>
                           </div>
@@ -21872,13 +21939,16 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
 
 // Títulos de un equipo como chips (vitrina general y ficha del equipo).
 function VitrinaTitulos({ eq, destacado, sinNombre }) {
-  const titulos = eq.entradas.filter(e => e.puesto === 1);
-  const podios = { 2: eq.entradas.filter(e => e.puesto === 2).length, 3: eq.entradas.filter(esTercero).length };
+  const mayores = eq.entradas.filter(e => !esConsolacionPalmares(e.comp));
+  const titulos = mayores.filter(e => e.puesto === 1);
+  const consolaciones = eq.entradas.filter(e => e.puesto === 1 && esConsolacionPalmares(e.comp));
+  const podios = { 2: mayores.filter(e => e.puesto === 2).length, 3: mayores.filter(esTercero).length };
   return (
     <div style={{padding:'.5rem 0', borderTop:'1px solid var(--gris)'}}>
       <div style={{fontWeight:700, fontSize:'.92rem', marginBottom:'.3rem', color: destacado ? 'var(--verde)' : undefined}}>
         {!sinNombre && eq.nombre} <span style={{fontWeight:400, fontSize:'.8rem', color:'var(--texto2)'}}>{!sinNombre && '· '}{eq.titulos} título{eq.titulos === 1 ? '' : 's'}
-          {podios[2] ? ` · 🥈 ${podios[2]}` : ''}{podios[3] ? ` · 🥉 ${podios[3]}` : ''}</span>
+          {podios[2] ? ` · 🥈 ${podios[2]}` : ''}{podios[3] ? ` · 🥉 ${podios[3]}` : ''}
+          {consolaciones.length ? ` · 🩹 ${consolaciones.length} consolaci${consolaciones.length === 1 ? 'ón' : 'ones'}` : ''}</span>
       </div>
       <div style={{display:'flex', flexWrap:'wrap', gap:'.35rem'}}>
         {titulos.map(e => (
@@ -21886,6 +21956,14 @@ function VitrinaTitulos({ eq, destacado, sinNombre }) {
                                    fontSize:'.76rem', fontWeight:600, background:'rgba(245,166,35,.14)', color:'#b7791f',
                                    border:'1px solid rgba(245,166,35,.4)'}}>
             {PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} {e.temporada.nombre}
+          </span>
+        ))}
+        {consolaciones.map(e => (
+          <span key={e.id} title="Torneo de consolación: no cuenta como título"
+                style={{display:'inline-flex', alignItems:'center', gap:'.3rem', padding:'.22rem .6rem', borderRadius:14,
+                        fontSize:'.76rem', fontWeight:600, background:'rgba(168,169,173,.16)', color:'var(--texto2)',
+                        border:'1px solid rgba(168,169,173,.55)'}}>
+            🩹 {e.comp.nombre} {e.temporada.nombre}
           </span>
         ))}
       </div>
@@ -21909,7 +21987,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
         <strong>{i + 1}º</strong> de {resumen.length} en la clasificación histórica · <strong>{fmtNumPalmares(eq.puntos)}</strong> pts
         · {eq.nTemporadas} temporada{eq.nTemporadas === 1 ? '' : 's'}
       </p>
-      {eq.titulos > 0 && <VitrinaTitulos eq={eq} sinNombre />}
+      {(eq.titulos > 0 || eq.consolaciones > 0) && <VitrinaTitulos eq={eq} sinNombre />}
       {mejores.length > 0 && (
         <div style={{fontSize:'.8rem', color:'var(--texto2)', marginTop:'.4rem'}}>
           Podios: {mejores.map(e => `${medallaPuesto(e.puesto, e.comp) || '🏅'} ${e.comp.nombre} ${e.temporada.nombre}${e.comp.tipo === 'torneo' ? ` (${etiquetaPuesto(e.comp, e.puesto)})` : ''}`).join(' · ')}
@@ -26621,7 +26699,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Copiar en directo todos los partidos de una jornada', 'En Admin → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada. Los grupos por puntos salen con su clasificación y los puntos de la jornada.'],
         ['Predicción de la Liga Fantástica', 'El botón "🔄 Recalcular predicción" de Liga Fantástica → 🔮 Predicción solo lo ve el admin (los moderadores no pueden recalcularla). Simula en tu navegador el resto de la temporada con los puntos existentes y guarda el resultado para que lo vea toda la liga. Se recalcula sola cuando el admin cierra una jornada (🔒 Cerrar y archivar); si la cierra un moderador no, y conviene pulsar el botón después (si no, los usuarios verán un aviso de que está desactualizada). Al reiniciar la temporada se borra.'],
         ['Palmarés', 'Al reiniciar la temporada (Admin → Mi Federación) la app calcula el palmarés de la que termina: la clasificación final de la Liga Fantástica, de cada división de la Liga FILFA (con sus desempates) y de la quiniela, la ronda que alcanzó cada equipo en cada torneo y los récords. Antes de confirmar puedes ponerle nombre a la temporada, revisar los puestos y las rondas (⚠️ = no se pudo deducir del todo), marcar ascensos y descensos y quitar competiciones. El palmarés se guarda en el mismo paso que el reinicio: si algo falla, no se reinicia nada. Se publica un resumen con los campeones en el Tablón.'],
-        ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎).'],
+        ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎). Un torneo puede marcarse como 🩹 consolación de otro torneo de la misma temporada: sale debajo de él, con su propio podio y sus puntos, y ganarlo aparece en la vitrina pero no cuenta como título.'],
         ['Quiniela', 'En Admin → Quiniela se activa la quiniela y se fijan el premio por jornada y el coste por participar (ambos pueden ser 0). La quiniela de cada jornada se crea sola con los partidos asignados a esa jornada; ahí puedes cambiar cada partido a resultado exacto o excluirlo (hasta el cierre; al cambiar el tipo se borran los pronósticos de ese partido) y nombrar delegados de quinielas, que ven desde el principio los pronósticos de todos y quién la ha enviado. Se resuelve sola al cerrar y archivar la jornada o al calcular el último resultado (Liga FILFA o torneo); si algún resultado se puso a mano, usa "Resolver" en Pendientes de resolver.'],
         ['Predicción de la Liga FILFA', 'Igual que la de la Liga Fantástica: el botón "🔄 Recalcular predicción" de Liga FILFA → 🔮 Predicción solo lo ve el admin. Lee una vez los puntos fantasy de la liga, simula en tu navegador los partidos pendientes del calendario y guarda el resultado para toda la liga. Se recalcula sola cuando el admin calcula una jornada H2H desde la Liga Fantástica; si la calcula un moderador, si metes resultados a mano o si añades una vuelta extra, conviene pulsar el botón (si no, los usuarios verán un aviso de que está desactualizada). Las zonas que aparecen salen de los colores de clasificación de la Liga FILFA (Admin → Mi Federación → Colores de clasificación), por división si los tienes configurados así. Al reiniciar la temporada se borra.'],
       ]

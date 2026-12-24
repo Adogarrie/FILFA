@@ -21112,6 +21112,16 @@ const clavePalmares = c => (c.tipo === 'fantasy' || c.tipo === 'quiniela') ? c.t
 // Torneo de consolación del palmarés: cuelga de un torneo principal de su
 // temporada (supabase_palmares_consolacion.sql). Ganarlo no cuenta como título.
 const esConsolacionPalmares = c => c?.principal_id != null;
+// Liga de una división inferior (Segunda, Tercera…): ganarla tampoco es título oficial.
+const esDivisionInferiorPalmares = c => {
+  if (c?.tipo !== 'liga') return false;
+  const n = normPalmares(c.nombre);
+  const k = ORDINALES_DIVISION.findIndex(o => n === o || n.startsWith(o + ' '));
+  return k > 0;
+};
+// Competición "menor": su campeón sale en la vitrina como logro, pero no cuenta
+// como título (ni sus 2.º/3.º en los podios de la vitrina).
+const esMenorPalmares = c => esConsolacionPalmares(c) || esDivisionInferiorPalmares(c);
 // Competiciones de una temporada en orden, cada consolación justo detrás de su principal.
 function ordenarCompsPalmares(comps) {
   const ord = [...comps].sort((a, b) => a.orden - b.orden || a.id - b.id);
@@ -21220,10 +21230,10 @@ function resumenPalmares(datos, federacion, participantes) {
     if (!c || !temps[c.temporada_id]) return;
     const k = claveEquipoPalmares(e, actuales, porNombre);
     const eq = equipos[k] = equipos[k] || { clave: k, participante_id: actuales[k] ? k : null, nombre: actuales[k]?.nombre || e.equipo,
-                                puntos: 0, titulos: 0, consolaciones: 0, temporadas: new Set(), entradas: [] };
+                                puntos: 0, titulos: 0, menores: 0, temporadas: new Set(), entradas: [] };
     const pts = puntosEntrada(e, c, federacion);
     eq.puntos += pts;
-    if (e.puesto === 1) { if (esConsolacionPalmares(c)) eq.consolaciones++; else eq.titulos++; }
+    if (e.puesto === 1) { if (esMenorPalmares(c)) eq.menores++; else eq.titulos++; }
     eq.temporadas.add(c.temporada_id);
     eq.entradas.push({ ...e, comp: c, temporada: temps[c.temporada_id], pts });
   });
@@ -21732,8 +21742,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
       {vista === 'vitrina' && (
         <div className="card">
           <h2 style={{marginBottom:'.6rem'}}>Vitrina de títulos</h2>
-          {resumen.filter(eq => eq.titulos > 0 || eq.consolaciones > 0).length === 0 && <div className="empty">Aún no hay títulos registrados.</div>}
-          {[...resumen].filter(eq => eq.titulos > 0 || eq.consolaciones > 0)
+          {resumen.filter(eq => eq.titulos > 0 || eq.menores > 0).length === 0 && <div className="empty">Aún no hay títulos registrados.</div>}
+          {[...resumen].filter(eq => eq.titulos > 0 || eq.menores > 0)
             .sort((a, b) => b.titulos - a.titulos || b.puntos - a.puntos || a.nombre.localeCompare(b.nombre, 'es'))
             .map(eq => <VitrinaTitulos key={eq.clave} eq={eq} destacado={eq.participante_id === miParticipanteId} />)}
         </div>
@@ -21846,9 +21856,9 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
     resumen.forEach(eq => {
       const fila = m[eq.clave] = {};
       eq.entradas.forEach(e => {
-        const c = fila[e.comp.temporada_id] = fila[e.comp.temporada_id] || { pts: 0, titulos: 0, consol: 0, mov: null, entradas: [] };
+        const c = fila[e.comp.temporada_id] = fila[e.comp.temporada_id] || { pts: 0, titulos: 0, menores: 0, mov: null, entradas: [] };
         c.pts += e.pts;
-        if (e.puesto === 1) { if (esConsolacionPalmares(e.comp)) c.consol++; else c.titulos++; }
+        if (e.puesto === 1) { if (esMenorPalmares(e.comp)) c.menores++; else c.titulos++; }
         if (e.movimiento) c.mov = e.movimiento;
         c.entradas.push(e);
       });
@@ -21871,7 +21881,7 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
           {[0.1, 0.35, 0.65, 1].map(f => <span key={f} style={{width:16, height:12, borderRadius:3, ...color(f * celdas.max)}} />)}
           Más puntos
         </span>
-        <span>🏆 título · 🩹 consolación ganada</span><span>⬆️ ascenso · ⬇️ descenso</span><span>Pulsa una celda para ver el detalle</span>
+        <span>🏆 título · 🎖️ logro menor (Segunda o consolación)</span><span>⬆️ ascenso · ⬇️ descenso</span><span>Pulsa una celda para ver el detalle</span>
       </div>
       <div style={{overflowX:'auto'}}>
         <table style={{borderCollapse:'separate', borderSpacing:2, fontSize:'.74rem'}}>
@@ -21904,9 +21914,9 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
                             style={{minWidth:38, height:24, textAlign:'center', borderRadius:4, fontVariantNumeric:'tabular-nums',
                                     cursor: c ? 'pointer' : 'default', whiteSpace:'nowrap',
                                     ...(c ? color(c.pts) || { background:'var(--fondo-sub)' } : { background:'transparent' }),
-                                    boxShadow: activa ? '0 0 0 2px var(--texto)' : c?.titulos ? 'inset 0 0 0 2px var(--oro)' : undefined,
+                                    boxShadow: activa ? '0 0 0 2px var(--texto)' : c?.titulos ? 'inset 0 0 0 2px var(--oro)' : c?.menores ? 'inset 0 0 0 2px var(--plata)' : undefined,
                                     fontWeight: c?.titulos ? 700 : 500}}>
-                          {c ? <>{c.titulos ? '🏆' : c.consol ? '🩹' : ''}{fmtNumPalmares(c.pts)}{c.mov === 'ascenso' ? '⬆️' : c.mov === 'descenso' ? '⬇️' : ''}</> : ''}
+                          {c ? <>{c.titulos ? '🏆' : c.menores ? '🎖️' : ''}{fmtNumPalmares(c.pts)}{c.mov === 'ascenso' ? '⬆️' : c.mov === 'descenso' ? '⬇️' : ''}</> : ''}
                         </td>
                       );
                     })}
@@ -21939,16 +21949,16 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
 
 // Títulos de un equipo como chips (vitrina general y ficha del equipo).
 function VitrinaTitulos({ eq, destacado, sinNombre }) {
-  const mayores = eq.entradas.filter(e => !esConsolacionPalmares(e.comp));
+  const mayores = eq.entradas.filter(e => !esMenorPalmares(e.comp));
   const titulos = mayores.filter(e => e.puesto === 1);
-  const consolaciones = eq.entradas.filter(e => e.puesto === 1 && esConsolacionPalmares(e.comp));
+  const menores = eq.entradas.filter(e => e.puesto === 1 && esMenorPalmares(e.comp));
   const podios = { 2: mayores.filter(e => e.puesto === 2).length, 3: mayores.filter(esTercero).length };
   return (
     <div style={{padding:'.5rem 0', borderTop:'1px solid var(--gris)'}}>
       <div style={{fontWeight:700, fontSize:'.92rem', marginBottom:'.3rem', color: destacado ? 'var(--verde)' : undefined}}>
         {!sinNombre && eq.nombre} <span style={{fontWeight:400, fontSize:'.8rem', color:'var(--texto2)'}}>{!sinNombre && '· '}{eq.titulos} título{eq.titulos === 1 ? '' : 's'}
           {podios[2] ? ` · 🥈 ${podios[2]}` : ''}{podios[3] ? ` · 🥉 ${podios[3]}` : ''}
-          {consolaciones.length ? ` · 🩹 ${consolaciones.length} consolaci${consolaciones.length === 1 ? 'ón' : 'ones'}` : ''}</span>
+          {menores.length ? ` · 🎖️ ${menores.length} logro${menores.length === 1 ? '' : 's'} menor${menores.length === 1 ? '' : 'es'}` : ''}</span>
       </div>
       <div style={{display:'flex', flexWrap:'wrap', gap:'.35rem'}}>
         {titulos.map(e => (
@@ -21958,12 +21968,12 @@ function VitrinaTitulos({ eq, destacado, sinNombre }) {
             {PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} {e.temporada.nombre}
           </span>
         ))}
-        {consolaciones.map(e => (
-          <span key={e.id} title="Torneo de consolación: no cuenta como título"
+        {menores.map(e => (
+          <span key={e.id} title={esConsolacionPalmares(e.comp) ? 'Torneo de consolación: no cuenta como título' : 'División inferior: no cuenta como título'}
                 style={{display:'inline-flex', alignItems:'center', gap:'.3rem', padding:'.22rem .6rem', borderRadius:14,
                         fontSize:'.76rem', fontWeight:600, background:'rgba(168,169,173,.16)', color:'var(--texto2)',
                         border:'1px solid rgba(168,169,173,.55)'}}>
-            🩹 {e.comp.nombre} {e.temporada.nombre}
+            {esConsolacionPalmares(e.comp) ? '🩹' : PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} {e.temporada.nombre}
           </span>
         ))}
       </div>
@@ -21987,7 +21997,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
         <strong>{i + 1}º</strong> de {resumen.length} en la clasificación histórica · <strong>{fmtNumPalmares(eq.puntos)}</strong> pts
         · {eq.nTemporadas} temporada{eq.nTemporadas === 1 ? '' : 's'}
       </p>
-      {(eq.titulos > 0 || eq.consolaciones > 0) && <VitrinaTitulos eq={eq} sinNombre />}
+      {(eq.titulos > 0 || eq.menores > 0) && <VitrinaTitulos eq={eq} sinNombre />}
       {mejores.length > 0 && (
         <div style={{fontSize:'.8rem', color:'var(--texto2)', marginTop:'.4rem'}}>
           Podios: {mejores.map(e => `${medallaPuesto(e.puesto, e.comp) || '🏅'} ${e.comp.nombre} ${e.temporada.nombre}${e.comp.tipo === 'torneo' ? ` (${etiquetaPuesto(e.comp, e.puesto)})` : ''}`).join(' · ')}
@@ -26699,7 +26709,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         ['Copiar en directo todos los partidos de una jornada', 'En Admin → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada. Los grupos por puntos salen con su clasificación y los puntos de la jornada.'],
         ['Predicción de la Liga Fantástica', 'El botón "🔄 Recalcular predicción" de Liga Fantástica → 🔮 Predicción solo lo ve el admin (los moderadores no pueden recalcularla). Simula en tu navegador el resto de la temporada con los puntos existentes y guarda el resultado para que lo vea toda la liga. Se recalcula sola cuando el admin cierra una jornada (🔒 Cerrar y archivar); si la cierra un moderador no, y conviene pulsar el botón después (si no, los usuarios verán un aviso de que está desactualizada). Al reiniciar la temporada se borra.'],
         ['Palmarés', 'Al reiniciar la temporada (Admin → Mi Federación) la app calcula el palmarés de la que termina: la clasificación final de la Liga Fantástica, de cada división de la Liga FILFA (con sus desempates) y de la quiniela, la ronda que alcanzó cada equipo en cada torneo y los récords. Antes de confirmar puedes ponerle nombre a la temporada, revisar los puestos y las rondas (⚠️ = no se pudo deducir del todo), marcar ascensos y descensos y quitar competiciones. El palmarés se guarda en el mismo paso que el reinicio: si algo falla, no se reinicia nada. Se publica un resumen con los campeones en el Tablón.'],
-        ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎). Un torneo puede marcarse como 🩹 consolación de otro torneo de la misma temporada: sale debajo de él, con su propio podio y sus puntos, y ganarlo aparece en la vitrina pero no cuenta como título.'],
+        ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎). Un torneo puede marcarse como 🩹 consolación de otro torneo de la misma temporada: sale debajo de él, con su propio podio y sus puntos, y ganarlo aparece en la vitrina pero no cuenta como título. Lo mismo con las ligas de divisiones inferiores (Segunda, Tercera…): su campeón es un logro menor (🎖️), no un título.'],
         ['Quiniela', 'En Admin → Quiniela se activa la quiniela y se fijan el premio por jornada y el coste por participar (ambos pueden ser 0). La quiniela de cada jornada se crea sola con los partidos asignados a esa jornada; ahí puedes cambiar cada partido a resultado exacto o excluirlo (hasta el cierre; al cambiar el tipo se borran los pronósticos de ese partido) y nombrar delegados de quinielas, que ven desde el principio los pronósticos de todos y quién la ha enviado. Se resuelve sola al cerrar y archivar la jornada o al calcular el último resultado (Liga FILFA o torneo); si algún resultado se puso a mano, usa "Resolver" en Pendientes de resolver.'],
         ['Predicción de la Liga FILFA', 'Igual que la de la Liga Fantástica: el botón "🔄 Recalcular predicción" de Liga FILFA → 🔮 Predicción solo lo ve el admin. Lee una vez los puntos fantasy de la liga, simula en tu navegador los partidos pendientes del calendario y guarda el resultado para toda la liga. Se recalcula sola cuando el admin calcula una jornada H2H desde la Liga Fantástica; si la calcula un moderador, si metes resultados a mano o si añades una vuelta extra, conviene pulsar el botón (si no, los usuarios verán un aviso de que está desactualizada). Las zonas que aparecen salen de los colores de clasificación de la Liga FILFA (Admin → Mi Federación → Colores de clasificación), por división si los tienes configurados así. Al reiniciar la temporada se borra.'],
       ]

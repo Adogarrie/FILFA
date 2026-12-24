@@ -17787,12 +17787,26 @@ function temporadaExcelPalmares(v) {
   return `${a >= 50 ? 1900 + a : 2000 + a}/${String(b).padStart(2, '0')}`;
 }
 
-// Libro de SheetJS → { hojas: [{ hoja, filas: [{ equipo, pts: { temporada: n } }], temporadas }], ranking: misma forma | null }.
+// Libro de SheetJS → { hojas: [{ hoja, filas: [{ equipo, pts: { temporada: n } }], temporadas }],
+// ranking: misma forma | null, ajustes: [{ hoja, temporada, equipo, puesto, movimiento }] }.
+// La hoja opcional "AJUSTES IMPORTACIÓN" (columnas HOJA, TEMPORADA, EQUIPO,
+// PUESTO, MOVIMIENTO) fija puestos y ascensos/descensos propuestos.
 function leerExcelPalmares(wb) {
-  const hojas = [];
+  const hojas = [], ajustes = [];
   let ranking = null;
   wb.SheetNames.forEach(nombreHoja => {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[nombreHoja], { header: 1, raw: true, defval: null });
+    if (soloLetrasPalmares(nombreHoja) === 'ajustes importacion') {
+      const cab = (rows[0] || []).map(c => soloLetrasPalmares(textoCeldaExcel(c)));
+      const col = k => cab.indexOf(k);
+      rows.slice(1).forEach(rw => {
+        const celda = k => col(k) >= 0 ? textoCeldaExcel(rw?.[col(k)]) : '';
+        const temporada = temporadaExcelPalmares(rw?.[col('temporada')]) || celda('temporada');
+        if (celda('hoja') && celda('equipo') && temporada)
+          ajustes.push({ hoja: celda('hoja'), temporada, equipo: celda('equipo'), puesto: celda('puesto'), movimiento: celda('movimiento') });
+      });
+      return;
+    }
     const ih = rows.findIndex(r => (r || []).some(c => textoCeldaExcel(c).toUpperCase() === 'TOTAL'));
     if (ih < 0) return;
     const colTotal = rows[ih].findIndex(c => textoCeldaExcel(c).toUpperCase() === 'TOTAL');
@@ -17810,8 +17824,24 @@ function leerExcelPalmares(wb) {
     if (normPalmares(nombreHoja.replace(/^ranking\s+/i, '')) === 'filfa') ranking = h;
     else hojas.push(h);
   });
-  return { hojas, ranking };
+  return { hojas, ranking, ajustes };
 }
+
+// Puesto escrito en la hoja de ajustes ("1", "Participante", "Cuartos", "3.er puesto"…) → código, o null.
+function puestoDeTextoPalmares(tipo, txt) {
+  const t = soloLetrasPalmares(txt);
+  if (!t) return null;
+  const n = parseInt(t, 10);
+  if (tipo !== 'torneo') return t === 'participante' ? PUESTO_PARTICIPANTE : n >= 1 && n < PUESTO_PARTICIPANTE ? n : null;
+  const ronda = PALMARES_RONDAS.find(([, l]) => soloLetrasPalmares(l) === t);
+  if (ronda) return ronda[0];
+  if (n >= 1) return n <= 2 ? n : PUESTO_EXACTO + n;
+  return null;
+}
+const movimientoDeTextoPalmares = txt => {
+  const t = String(txt || '').trim().toLowerCase();
+  return /^(ascenso|asciende|sube|⬆)/.test(t) ? 'ascenso' : /^(descenso|desciende|baja|⬇)/.test(t) ? 'descenso' : null;
+};
 
 // Competición propuesta para una hoja: { tipo, nombre }. Si coincide con un
 // torneo de la app o del palmarés (sin contar puntos ni mayúsculas), su nombre.
@@ -17820,7 +17850,8 @@ function compDeHojaPalmares(hoja, nombresConocidos) {
   const base = hoja.replace(/^ranking\s+/i, '').trim();
   const n = soloLetrasPalmares(base);
   if (n === 'liga fantastica clasica') return { tipo: 'fantasy', nombre: PALMARES_TIPOS.fantasy };
-  if (n === 'liga fantastica') return { tipo: 'liga', nombre: 'Liga H2H' };
+  if (n === 'liga fantastica' || n === 'liga fantastica primera') return { tipo: 'liga', nombre: 'Primera' };
+  if (n === 'liga fantastica segunda') return { tipo: 'liga', nombre: 'Segunda' };
   const conocido = nombresConocidos.find(x => soloLetrasPalmares(x) === n);
   if (conocido) return { tipo: 'torneo', nombre: conocido };
   const menores = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y']);
@@ -17831,15 +17862,16 @@ function compDeHojaPalmares(hoja, nombresConocidos) {
 
 // Puestos propuestos de una competición en una temporada. filas = [{ clave, pts }].
 // uno = puesto de los de 1 punto en torneos (8 Participante o 7 Fase de grupos).
-// Devuelve { puestos: { clave: puesto }, avisos: [textos] }.
+// Devuelve { puestos: { clave: puesto }, avisos: [textos], empate: { texto, claves } | null }.
 function puestosExcelPalmares(tipo, filas, uno = 8) {
   const orden = [...filas].sort((a, b) => b.pts - a.pts);
   const puestos = {}, avisos = [];
   if (tipo !== 'torneo') {
     orden.forEach((f, i) => { puestos[f.clave] = i < 3 ? i + 1 : PUESTO_PARTICIPANTE; });
-    const empate = [0, 1, 2].find(i => orden[i + 1] && orden[i].pts === orden[i + 1].pts);
-    if (empate !== undefined) avisos.push(`Empate a ${fmtNumPalmares(orden[empate].pts)} puntos en el ${empate + 1}.º puesto: revisa el orden`);
-    return { puestos, avisos };
+    const i = [0, 1, 2].find(k => orden[k + 1] && orden[k].pts === orden[k + 1].pts);
+    const empate = i === undefined ? null : { texto: `Empate a ${fmtNumPalmares(orden[i].pts)} puntos en el ${i + 1}.º puesto: revisa el orden`,
+                                               claves: orden.filter(f => f.pts === orden[i].pts).map(f => f.clave) };
+    return { puestos, avisos, empate };
   }
   const valores = [...new Set(orden.map(f => f.pts))];
   const habitual = PALMARES_EXCEL_HABITUAL.every(v => orden.filter(f => f.pts === v).length === 1)
@@ -17861,7 +17893,7 @@ function puestosExcelPalmares(tipo, filas, uno = 8) {
     grupo.forEach(f => { puestos[f.clave] = p; });
     c += grupo.length;
   });
-  return { puestos, avisos };
+  return { puestos, avisos, empate: null };
 }
 
 // Equipo actual que se parece a un nombre del Excel: el mismo nombre o, si
@@ -17884,6 +17916,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
   const [config, setConfig]   = useState([]);     // por hoja: { incluir, tipo, nombre }
   const [uno, setUno]         = useState({});     // 'hoja|temporada' → 7 | 8
   const [manual, setManual]   = useState({});     // 'hoja|temporada|clave' → puesto
+  const [mov, setMov]         = useState({});     // 'hoja|temporada|clave' → 'ascenso' | 'descenso' | 
   const [equipos, setEquipos] = useState({});     // clave → { pid, nombre, excel }
   const [abiertas, setAbiertas] = useState(new Set());
   const [verEquipos, setVerEquipos] = useState(false);
@@ -17901,7 +17934,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
       if (!l.hojas.length) { setError('No se ha encontrado ninguna hoja con la columna TOTAL y temporadas (94/95…).'); return; }
       setLibro(l);
       setConfig(l.hojas.map(h => ({ incluir: true, ...compDeHojaPalmares(h.hoja, nombresConocidos) })));
-      setUno({}); setManual({}); setAbiertas(new Set());
+      setUno({}); setManual({}); setMov({}); setAbiertas(new Set());
       const eqs = {};
       l.hojas.forEach(h => h.filas.forEach(f => {
         const clave = normPalmares(f.equipo);
@@ -17928,12 +17961,26 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
   // ── Propuesta ──
   const existentes = new Set(temporadasExistentes);
   const comps = libro.hojas.map((h, i) => ({ h, i, ...config[i] })).filter(c => c.incluir);
-  const porTemporada = {};   // temporada → [{ i, tipo, nombre, filas: [{ clave, pts, puesto }], avisos }]
+  // Ajustes de la hoja AJUSTES IMPORTACIÓN: 'hoja|temporada|clave' → { puesto (texto), movimiento }.
+  const ajuste = {};
+  const ajustesUsados = new Set();
+  (libro.ajustes || []).forEach((a, k) => {
+    const i = libro.hojas.findIndex(h => soloLetrasPalmares(h.hoja) === soloLetrasPalmares(a.hoja));
+    if (i >= 0) ajuste[`${i}|${a.temporada}|${normPalmares(a.equipo)}`] = { ...a, k };
+  });
+  const porTemporada = {};   // temporada → [{ i, tipo, nombre, filas: [{ clave, pts, puesto, movimiento }], avisos }]
   comps.forEach(c => c.h.temporadas.forEach(t => {
     const filas = c.h.filas.filter(f => f.pts[t]).map(f => ({ clave: normPalmares(f.equipo), pts: f.pts[t] }));
     const kUno = `${c.i}|${t}`;
-    const { puestos, avisos } = puestosExcelPalmares(c.tipo, filas, uno[kUno] || 8);
-    filas.forEach(f => { f.puesto = manual[`${c.i}|${t}|${f.clave}`] ?? puestos[f.clave]; });
+    const { puestos, avisos, empate } = puestosExcelPalmares(c.tipo, filas, uno[kUno] || 8);
+    const fijado = clave => { const k = `${c.i}|${t}|${clave}`; return manual[k] != null || (ajuste[k] && puestoDeTextoPalmares(c.tipo, ajuste[k].puesto) != null); };
+    filas.forEach(f => {
+      const k = `${c.i}|${t}|${f.clave}`, a = ajuste[k];
+      if (a) ajustesUsados.add(a.k);
+      f.puesto = manual[k] ?? (a && puestoDeTextoPalmares(c.tipo, a.puesto)) ?? puestos[f.clave];
+      f.movimiento = c.tipo === 'liga' ? (mov[k] ?? (a ? movimientoDeTextoPalmares(a.movimiento) : null)) || null : null;
+    });
+    if (empate && !empate.claves.every(fijado)) avisos.unshift(empate.texto);
     filas.sort((a, b) => rangoPuesto(c, a.puesto) - rangoPuesto(c, b.puesto) || b.pts - a.pts);
     (porTemporada[t] = porTemporada[t] || []).push({ i: c.i, tipo: c.tipo, nombre: c.nombre.trim(), filas, avisos, kUno });
   }));
@@ -17944,6 +17991,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
   const sinNombre = comps.filter(c => !c.nombre.trim());
   const nAvisos = Object.values(porTemporada).flat().reduce((s, x) => s + x.avisos.length, 0);
   const sinEnlazar = Object.values(equipos).filter(e => !e.pid).length;
+  const ajustesSinUsar = (libro.ajustes || []).filter((_, k) => !ajustesUsados.has(k));
 
   // Comprobación con la hoja RANKING FILFA: por equipo (las variantes unidas
   // con el mismo nombre o el mismo equipo actual cuentan juntas) y temporada.
@@ -17981,7 +18029,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
       const competiciones = porTemporada[t].map((c, k) => ({
         tipo: c.tipo, nombre: c.nombre, orden: k + 1, participantes: c.filas.length,
         entradas: c.filas.map(f => ({ puesto: f.puesto, participante_id: equipos[f.clave]?.pid || null,
-                                      equipo: nombreEq(f.clave).slice(0, 60), puntos_manual: f.pts })),
+                                      equipo: nombreEq(f.clave).slice(0, 60), puntos_manual: f.pts, movimiento: f.movimiento })),
       }));
       const { error: e } = await sb.rpc('guardar_palmares_temporada', { p_federacion_id: fedId, p_datos: { temporada: t, competiciones, records: [] } });
       if (e) {
@@ -18007,7 +18055,11 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
         {libro.hojas.length} hojas · {temporadas.length} temporadas ({temporadas[0]} a {temporadas[temporadas.length - 1]}).
         Cada equipo guarda los puntos de su celda, así que la clasificación histórica da los mismos totales que el Excel.
         {libro.ranking ? ` La hoja «${libro.ranking.hoja}» no se importa: sirve para comprobar los totales.` : ''}
+        {libro.ajustes?.length ? ` La hoja de ajustes propone ${libro.ajustes.length} puestos o ascensos/descensos (ya aplicados; puedes cambiarlos).` : ''}
       </p>
+      {ajustesSinUsar.length > 0 && (
+        <div style={{...aviso, marginBottom:'.4rem'}}>⚠️ Ajustes sin equipo o temporada que coincida: {ajustesSinUsar.map(a => `${a.hoja} ${a.temporada} ${a.equipo}`).join('; ')}.</div>
+      )}
       {temporadas.some(t => existentes.has(t)) && (
         <div style={{...aviso, marginBottom:'.4rem'}}>Ya están en el palmarés y no se importan: {temporadas.filter(t => existentes.has(t)).join(', ')}.</div>
       )}
@@ -18052,6 +18104,12 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
                     <div key={f.clave} style={{display:'flex', gap:'.4rem', alignItems:'center', padding:'.12rem 0'}}>
                       <SelectorPuestoPalmares tipo={c.tipo} valor={f.puesto} max={x.filas.length}
                                               onChange={p => setManual(m => ({ ...m, [`${i}|${t}|${f.clave}`]: p }))} />
+                      {c.tipo === 'liga' && (
+                        <select value={f.movimiento || ''} title="Ascenso o descenso"
+                                onChange={e => setMov(m => ({ ...m, [`${i}|${t}|${f.clave}`]: e.target.value }))} style={{...inpPalmares, width:56}}>
+                          <option value="">—</option><option value="ascenso">⬆️</option><option value="descenso">⬇️</option>
+                        </select>
+                      )}
                       <span style={{flex:1}}>{nombreEq(f.clave)}{equipos[f.clave]?.pid ? ' ✓' : ''}</span>
                       <span style={{color:'var(--texto2)', fontVariantNumeric:'tabular-nums'}}>{fmtNumPalmares(f.pts)} pts</span>
                     </div>

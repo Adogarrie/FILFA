@@ -18227,6 +18227,14 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     if (error) { alert(errorPalmares(error)); return; }
     recargar();
   };
+  const borrarTodas = async () => {
+    const n = datos.temporadas.length;
+    if (!n || !window.confirm(`¿Borrar las ${n} temporadas del palmarés de ${federacion.nombre}, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
+    const { error } = await sb.from('palmares_temporadas').delete().eq('federacion_id', federacion.id);
+    if (error) { alert(errorPalmares(error)); return; }
+    setAbierta(null);
+    recargar();
+  };
   const borrarCompeticion = async c => {
     if (!window.confirm(`¿Borrar ${c.nombre} de esta temporada?`)) return;
     const { error } = await sb.from('palmares_competiciones').delete().eq('id', c.id);
@@ -18362,7 +18370,14 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
       </div>
 
       <div className="card">
-        <h2>Temporadas ({datos.temporadas.length})</h2>
+        <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap'}}>
+          <h2 style={{marginBottom:0}}>Temporadas ({datos.temporadas.length})</h2>
+          {datos.temporadas.length > 0 && (
+            <button onClick={borrarTodas} style={{marginLeft:'auto', background:'none', border:'1.5px solid #dc3545', borderRadius:6, color:'#dc3545', cursor:'pointer', fontSize:'.8rem', padding:'.25rem .6rem'}}>
+              🗑️ Borrar todas
+            </button>
+          )}
+        </div>
         {datos.temporadas.length === 0 && <p style={{fontSize:'.85rem', color:'var(--texto2)'}}>Todavía no hay ninguna.</p>}
         {datos.temporadas.map(t => {
           const comps = datos.competiciones.filter(c => c.temporada_id === t.id).sort((a, b) => a.orden - b.orden);

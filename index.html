@@ -17656,29 +17656,38 @@ const compNuevaADatos = (c, participantes, i) => ({
 });
 
 // Fila editable de una entrada ya guardada.
-function EntradaPalmaresAdmin({ e, comp, participantes, onCambio }) {
-  const [f, setF] = useState(e);
-  useEffect(() => setF(e), [e]);
-  const sucio = ['puesto', 'participante_id', 'equipo', 'puntos_comp', 'movimiento', 'puntos_manual', 'detalle'].some(k => (f[k] ?? null) !== (e[k] ?? null));
-  const numONull = v => v === '' || v == null ? null : Number(v);
+// Entrada del palmarés editada (f) frente a la guardada (e).
+const CAMPOS_ENTRADA_PALMARES = ['puesto', 'participante_id', 'equipo', 'puntos_comp', 'movimiento', 'puntos_manual', 'detalle'];
+const entradaPalmaresSucia = (f, e) => !!f && CAMPOS_ENTRADA_PALMARES.some(k => (f[k] ?? null) !== (e[k] ?? null));
+const numONullPalmares = v => v === '' || v == null ? null : Number(v);
+const datosEntradaPalmares = f => ({
+  puesto: f.puesto, participante_id: f.participante_id || null, equipo: f.equipo.trim(),
+  puntos_comp: numONullPalmares(f.puntos_comp), movimiento: f.movimiento || null,
+  puntos_manual: numONullPalmares(f.puntos_manual), detalle: f.detalle?.trim() || null,
+});
+
+// Fila editable. Los cambios sin guardar viven en AdminPalmares (f / onEditar),
+// así no se pierden al recargar y se pueden guardar todos los de la temporada a la vez.
+function EntradaPalmaresAdmin({ e, f = e, comp, participantes, onEditar, onDescartar, onCambio }) {
+  const setF = onEditar;
+  const sucio = entradaPalmaresSucia(f, e);
   const guardar = async () => {
     if (!f.equipo?.trim()) { alert('El equipo necesita un nombre'); return; }
-    const { error } = await sb.from('palmares').update({
-      puesto: f.puesto, participante_id: f.participante_id || null, equipo: f.equipo.trim(),
-      puntos_comp: numONull(f.puntos_comp), movimiento: f.movimiento || null,
-      puntos_manual: numONull(f.puntos_manual), detalle: f.detalle?.trim() || null,
-    }).eq('id', e.id);
+    const { error } = await sb.from('palmares').update(datosEntradaPalmares(f)).eq('id', e.id);
     if (error) { alert(errorPalmares(error)); return; }
+    onDescartar();
     onCambio();
   };
   const borrar = async () => {
     if (!window.confirm(`¿Quitar a ${e.equipo} de ${comp.nombre}?`)) return;
     const { error } = await sb.from('palmares').delete().eq('id', e.id);
     if (error) { alert(errorPalmares(error)); return; }
+    onDescartar();
     onCambio();
   };
   return (
-    <div style={{display:'flex', gap:'.35rem', alignItems:'center', flexWrap:'wrap', padding:'.25rem 0', borderTop:'1px solid var(--gris)'}}>
+    <div style={{display:'flex', gap:'.35rem', alignItems:'center', flexWrap:'wrap', padding:'.25rem 0', borderTop:'1px solid var(--gris)',
+                 background: sucio ? 'rgba(255,193,7,.12)' : undefined}}>
       <SelectorPuestoPalmares tipo={comp.tipo} valor={f.puesto} onChange={p => setF({ ...f, puesto: p })} />
       <input value={f.equipo} maxLength={60} onChange={ev => setF({ ...f, equipo: ev.target.value })}
              style={{...inpPalmares, flex:1, minWidth:120}} title="Nombre con el que aparece en el palmarés" />
@@ -18181,6 +18190,9 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   const [puntos, setPuntos]         = useState(federacion?.palmares_puntos || {});
   const [msgPuntos, setMsgPuntos]   = useState('');
   const [tablaTemp, setTablaTemp]   = useState({});     // competicion_id → tabla en edición
+  const [cambios, setCambios]       = useState({});     // id de entrada → entrada editada sin guardar
+  const [msgTemp, setMsgTemp]       = useState({});     // temporada_id → mensaje tras guardar
+  const [guardandoTemp, setGuardandoTemp] = useState(null);
   const [compAbiertas, setCompAbiertas] = useState(new Set());
   const toggleComp = id => setCompAbiertas(a => { const n = new Set(a); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
@@ -18263,6 +18275,38 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
       puesto: c.tipo === 'torneo' ? 8 : n + 1, equipo: 'Nuevo equipo' });
     if (error) { alert(errorPalmares(error)); return; }
     recargar();
+  };
+  const quitarCambio = id => setCambios(x => { const n = { ...x }; delete n[id]; return n; });
+  // Cambios sin guardar de una temporada: entradas editadas y tablas de puntos abiertas.
+  const pendientesTemporada = t => {
+    const ids = new Set(datos.competiciones.filter(c => c.temporada_id === t.id).map(c => c.id));
+    const entradas = datos.entradas.filter(e => ids.has(e.competicion_id) && entradaPalmaresSucia(cambios[e.id], e));
+    const tablas = datos.competiciones.filter(c => ids.has(c.id) && tablaTemp[c.id]);
+    return { entradas, tablas, n: entradas.length + tablas.length };
+  };
+  const guardarTemporada = async t => {
+    const { entradas, tablas } = pendientesTemporada(t);
+    const sinNombre = entradas.filter(e => !cambios[e.id].equipo?.trim());
+    if (sinNombre.length) { alert('Hay equipos sin nombre: ponles uno antes de guardar'); return; }
+    setGuardandoTemp(t.id);
+    const res = await Promise.all([
+      ...entradas.map(e => sb.from('palmares').update(datosEntradaPalmares(cambios[e.id])).eq('id', e.id).then(({ error }) => ({ tipo: 'e', id: e.id, error }))),
+      ...tablas.map(c => sb.from('palmares_competiciones').update({ puntos: tablaTemp[c.id] }).eq('id', c.id).then(({ error }) => ({ tipo: 't', id: c.id, error }))),
+    ]);
+    const ok = res.filter(x => !x.error), fallos = res.filter(x => x.error);
+    setCambios(x => { const n = { ...x }; ok.filter(r => r.tipo === 'e').forEach(r => delete n[r.id]); return n; });
+    setTablaTemp(x => { const n = { ...x }; ok.filter(r => r.tipo === 't').forEach(r => delete n[r.id]); return n; });
+    setGuardandoTemp(null);
+    await recargar();
+    const msg = fallos.length ? `⚠️ ${ok.length} guardados, ${fallos.length} con error: ${errorPalmares(fallos[0].error)}` : `✓ ${ok.length} cambios guardados`;
+    setMsgTemp(m => ({ ...m, [t.id]: msg }));
+    setTimeout(() => setMsgTemp(m => { const n = { ...m }; delete n[t.id]; return n; }), 4000);
+  };
+  const descartarTemporada = t => {
+    const { entradas, tablas, n } = pendientesTemporada(t);
+    if (!n || !window.confirm(`¿Descartar los ${n} cambios sin guardar de ${t.nombre}?`)) return;
+    setCambios(x => { const m = { ...x }; entradas.forEach(e => delete m[e.id]); return m; });
+    setTablaTemp(x => { const m = { ...x }; tablas.forEach(c => delete m[c.id]); return m; });
   };
   const guardarTablaTemporada = async (c, tabla) => {
     const { error } = await sb.from('palmares_competiciones').update({ puntos: tabla }).eq('id', c.id);
@@ -18382,6 +18426,18 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
         {datos.temporadas.map(t => {
           const comps = datos.competiciones.filter(c => c.temporada_id === t.id).sort((a, b) => a.orden - b.orden);
           const rs = datos.records.filter(r => r.temporada_id === t.id);
+          const pend = pendientesTemporada(t);
+          const barraGuardar = (pend.n > 0 || msgTemp[t.id]) && (
+            <span style={{display:'inline-flex', gap:'.4rem', alignItems:'center', flexWrap:'wrap'}}>
+              {pend.n > 0 && <>
+                <button className="btn-ok" disabled={guardandoTemp === t.id} style={{padding:'.25rem .7rem', fontSize:'.8rem'}} onClick={() => guardarTemporada(t)}>
+                  {guardandoTemp === t.id ? 'Guardando…' : `💾 Guardar cambios (${pend.n})`}
+                </button>
+                <button className="btn-cancel" disabled={guardandoTemp === t.id} style={{padding:'.25rem .6rem', fontSize:'.8rem'}} onClick={() => descartarTemporada(t)}>Descartar</button>
+              </>}
+              {msgTemp[t.id] && <span style={{fontSize:'.8rem', fontWeight:600, color: msgTemp[t.id].startsWith('✓') ? 'var(--verde)' : '#dc3545'}}>{msgTemp[t.id]}</span>}
+            </span>
+          );
           return (
             <div key={t.id} style={{borderTop:'1px solid var(--gris)', padding:'.45rem 0'}}>
               <div style={{display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap'}}>
@@ -18390,6 +18446,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                   {abierta === t.id ? '▾' : '▸'} {t.nombre}
                 </button>
                 <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>{comps.length} {comps.length === 1 ? 'competición' : 'competiciones'} · {t.origen === 'app' ? 'jugada en la app' : 'a mano'}</span>
+                {barraGuardar}
                 <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
                   <button onClick={() => renombrarTemporada(t)} style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.8rem'}}>Renombrar</button>
                   <button onClick={() => borrarTemporada(t)} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer', fontSize:'.8rem'}}>Borrar</button>
@@ -18397,6 +18454,11 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
               </div>
               {abierta === t.id && (
                 <div style={{marginTop:'.5rem'}}>
+                  {pend.n > 0 && (
+                    <div style={{position:'sticky', top:0, zIndex:2, background:'var(--modal-bg)', padding:'.35rem 0', marginBottom:'.3rem', borderBottom:'1px solid var(--gris)'}}>
+                      {barraGuardar}
+                    </div>
+                  )}
                   {comps.map(c => {
                     const es = datos.entradas.filter(e => e.competicion_id === c.id).sort((a, b) => rangoPuesto(c, a.puesto) - rangoPuesto(c, b.puesto) || a.id - b.id);
                     const tablaEd = tablaTemp[c.id];
@@ -18430,7 +18492,9 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                             </div>
                           </div>
                         )}
-                        {es.map(e => <EntradaPalmaresAdmin key={e.id} e={e} comp={c} participantes={participantes} onCambio={recargar} />)}
+                        {es.map(e => <EntradaPalmaresAdmin key={e.id} e={e} f={cambios[e.id] || e} comp={c} participantes={participantes}
+                                                           onEditar={f => setCambios(x => ({ ...x, [e.id]: f }))}
+                                                           onDescartar={() => quitarCambio(e.id)} onCambio={recargar} />)}
                         <button onClick={() => añadirEntrada(c)}
                                 style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.8rem', fontWeight:600, padding:'.25rem 0'}}>+ Equipo</button>
                         </>}
@@ -21526,6 +21590,7 @@ function RecordsPalmares({ records, temporadas }) {
 function PalmaresVista({ federacion, participantes, miParticipanteId }) {
   const datos = usePalmares(federacion?.id);
   const [vista, setVista] = useState('temporadas');
+  const [modoHist, setModoHist] = useState('tabla');   // tabla o mapa (clasificación histórica)
   const [abierto, setAbierto] = useState(null);
   const [tempAbiertas, setTempAbiertas] = useState(null); // null = solo la más reciente
   const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
@@ -21618,12 +21683,23 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
 
       {vista === 'historica' && (
         <div className="card">
-          <h2 style={{marginBottom:'.4rem'}}>Clasificación histórica</h2>
+          <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap', marginBottom:'.4rem'}}>
+            <h2 style={{marginBottom:0}}>Clasificación histórica</h2>
+            <div style={{marginLeft:'auto', display:'inline-flex', border:'1.5px solid var(--borde)', borderRadius:8, overflow:'hidden'}}>
+              {[['tabla', '☰ Tabla'], ['mapa', '▦ Mapa']].map(([k, t]) => (
+                <button key={k} onClick={() => setModoHist(k)} aria-pressed={modoHist === k}
+                        style={{border:'none', padding:'.25rem .7rem', fontSize:'.8rem', fontWeight:600, cursor:'pointer', fontFamily:'inherit',
+                                background: modoHist === k ? 'var(--borde)' : 'transparent', color: modoHist === k ? '#fff' : 'var(--texto)'}}>{t}</button>
+              ))}
+            </div>
+          </div>
           <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
-            Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición. Pulsa un equipo para ver su desglose.
+            Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.
+            {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : ' Cada columna es una temporada.'}
           </p>
           {sinPuntos && <div className="empty" style={{marginBottom:'.6rem'}}>El admin todavía no ha asignado puntos a los puestos del palmarés.</div>}
-          <div style={{overflowX:'auto'}}>
+          {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
+          {modoHist === 'tabla' && <div style={{overflowX:'auto'}}>
             <table className="tabla-jugadores">
               <thead>
                 <tr>
@@ -21663,7 +21739,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
                 })}
               </tbody>
             </table>
-          </div>
+          </div>}
           <details style={{marginTop:'.75rem'}}>
             <summary style={{cursor:'pointer', fontWeight:600, fontSize:'.86rem'}}>¿Cómo se puntúa?</summary>
             <div style={{fontSize:'.8rem', marginTop:'.4rem'}}>
@@ -21685,6 +21761,111 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
           </details>
         </div>
       )}
+    </div>
+  );
+}
+
+// Mapa de calor de la clasificación histórica: una fila por equipo (orden del
+// ranking) y una columna por temporada (de la más antigua a la más reciente).
+// Cada celda = puntos de esa temporada; más intensa cuantos más puntos, 🏆 si
+// ganó algo, ⬆️/⬇️ si subió o bajó. Pulsar una celda despliega su detalle.
+const temporadaCortaPalmares = n => /^\d{4}\/\d{2}$/.test(n) ? n.slice(2) : n;
+function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
+  const [sel, setSel] = useState(null);   // { clave, tid }
+  const cols = [...temporadas].reverse();
+  const celdas = useMemo(() => {
+    const m = {};
+    let max = 0;
+    resumen.forEach(eq => {
+      const fila = m[eq.clave] = {};
+      eq.entradas.forEach(e => {
+        const c = fila[e.comp.temporada_id] = fila[e.comp.temporada_id] || { pts: 0, titulos: 0, mov: null, entradas: [] };
+        c.pts += e.pts;
+        if (e.puesto === 1) c.titulos++;
+        if (e.movimiento) c.mov = e.movimiento;
+        c.entradas.push(e);
+      });
+      Object.values(fila).forEach(c => { if (c.pts > max) max = c.pts; });
+    });
+    return { m, max };
+  }, [resumen]);
+  const fijo = { position:'sticky', left:0, zIndex:1, background:'var(--modal-bg)' };
+  const th = { fontSize:'.68rem', fontWeight:600, color:'var(--texto2)', padding:'.2rem .1rem', textAlign:'center', whiteSpace:'nowrap' };
+  const color = pts => {
+    if (!pts || !celdas.max) return null;
+    const a = 0.12 + 0.78 * Math.sqrt(pts / celdas.max);
+    return { background:`rgba(37, 99, 180, ${a.toFixed(2)})`, color: a > 0.5 ? '#fff' : 'var(--texto)' };
+  };
+  return (
+    <div>
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.8rem', alignItems:'center', fontSize:'.74rem', color:'var(--texto2)', marginBottom:'.5rem'}}>
+        <span style={{display:'inline-flex', alignItems:'center', gap:'.3rem'}}>
+          Menos
+          {[0.1, 0.35, 0.65, 1].map(f => <span key={f} style={{width:16, height:12, borderRadius:3, ...color(f * celdas.max)}} />)}
+          Más puntos
+        </span>
+        <span>🏆 título</span><span>⬆️ ascenso · ⬇️ descenso</span><span>Pulsa una celda para ver el detalle</span>
+      </div>
+      <div style={{overflowX:'auto'}}>
+        <table style={{borderCollapse:'separate', borderSpacing:2, fontSize:'.74rem'}}>
+          <thead>
+            <tr>
+              <th style={{...th, ...fijo, textAlign:'left', zIndex:2}}>Equipo</th>
+              {cols.map(t => <th key={t.id} style={th} title={t.nombre}>{temporadaCortaPalmares(t.nombre)}</th>)}
+              <th style={th}>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {resumen.map((eq, i) => {
+              const fila = celdas.m[eq.clave] || {};
+              const mio = eq.participante_id && eq.participante_id === miParticipanteId;
+              const abierta = sel?.clave === eq.clave ? fila[sel.tid] : null;
+              return (
+                <React.Fragment key={eq.clave}>
+                  <tr>
+                    <td style={{...fijo, padding:'.15rem .4rem .15rem 0', whiteSpace:'nowrap', maxWidth:'min(150px, 34vw)', overflow:'hidden', textOverflow:'ellipsis',
+                                fontWeight: mio ? 700 : 500, color: mio ? 'var(--verde)' : undefined}} title={eq.nombre}>
+                      <span style={{color:'var(--texto2)', fontVariantNumeric:'tabular-nums', display:'inline-block', minWidth:'1.6em'}}>{i + 1}</span>
+                      {eq.nombre}{!eq.participante_id && <span style={{color:'var(--texto2)'}} title="Ya no está en la liga"> †</span>}
+                    </td>
+                    {cols.map(t => {
+                      const c = fila[t.id];
+                      const activa = sel?.clave === eq.clave && sel?.tid === t.id;
+                      return (
+                        <td key={t.id} onClick={() => c && setSel(activa ? null : { clave: eq.clave, tid: t.id })}
+                            title={c ? `${eq.nombre} · ${t.nombre}: ${fmtNumPalmares(c.pts)} pts` : ''}
+                            style={{minWidth:38, height:24, textAlign:'center', borderRadius:4, fontVariantNumeric:'tabular-nums',
+                                    cursor: c ? 'pointer' : 'default', whiteSpace:'nowrap',
+                                    ...(c ? color(c.pts) || { background:'var(--fondo-sub)' } : { background:'transparent' }),
+                                    boxShadow: activa ? '0 0 0 2px var(--texto)' : c?.titulos ? 'inset 0 0 0 2px var(--oro)' : undefined,
+                                    fontWeight: c?.titulos ? 700 : 500}}>
+                          {c ? <>{c.titulos ? '🏆' : ''}{fmtNumPalmares(c.pts)}{c.mov === 'ascenso' ? '⬆️' : c.mov === 'descenso' ? '⬇️' : ''}</> : ''}
+                        </td>
+                      );
+                    })}
+                    <td style={{textAlign:'right', fontWeight:700, padding:'0 .3rem', fontVariantNumeric:'tabular-nums'}}>{fmtNumPalmares(eq.puntos)}</td>
+                  </tr>
+                  {abierta && (
+                    <tr><td colSpan={cols.length + 2} style={{padding:0}}>
+                      <div style={{position:'sticky', left:0, display:'inline-block', minWidth:'min(100%, 320px)', background:'var(--fondo-sub)',
+                                   borderRadius:6, padding:'.35rem .6rem', margin:'.1rem 0 .3rem'}}>
+                        <div style={{fontWeight:700, marginBottom:'.15rem'}}>{eq.nombre} · {temporadas.find(t => t.id === sel.tid)?.nombre}</div>
+                        {abierta.entradas.map(e => (
+                          <div key={e.id} style={{display:'flex', gap:'.6rem'}}>
+                            <span style={{flex:1}}>{PALMARES_ICONO[e.comp.tipo]} {e.comp.nombre} · {medallaPuesto(e.puesto, e.comp)} {etiquetaPuesto(e.comp, e.puesto)}
+                              {e.movimiento === 'ascenso' ? ' ⬆️' : e.movimiento === 'descenso' ? ' ⬇️' : ''}</span>
+                            <span style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtNumPalmares(e.pts)} pts{e.puntos_manual != null ? ' ✎' : ''}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </td></tr>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

@@ -13037,10 +13037,13 @@ function crucesPorPatron(grupos, n) {
 }
 
 // ── Sorteo con condiciones (común a cruces, grupos y suizo) ──
-// Todas las condiciones son obligatorias: un sorteo solo vale si las cumple
-// todas. Antes de sortear se comprueba que exista alguna solución y, al
-// sacar cada bola, solo se admite un destino si el resto aún tiene solución
-// (así el sorteo nunca se queda atascado y sigue siendo al azar).
+// Cada condición es obligatoria (por defecto) o preferente (cond.pref[clave]).
+// Un sorteo solo vale si cumple todas las obligatorias; las preferentes se
+// cumplen siempre que se pueda y, si no, se incumplen lo menos posible (todas
+// pesan igual). Antes de sortear se comprueba que exista alguna solución y,
+// al sacar cada bola, solo se admite un destino si el resto aún tiene una
+// solución igual de buena (así el sorteo nunca se queda atascado y sigue
+// siendo al azar entre los mejores repartos).
 
 // Condiciones por defecto de un sorteo.
 const condSorteoInicial = () => ({
@@ -13054,6 +13057,7 @@ const condSorteoInicial = () => ({
   puestos: false,       // sin rivales del mismo puesto de la fase anterior
   cabezas: 'no',        // cuadro fijo: no | mitades | cuartos
   localia: 'azar',      // azar | mejor (a partido único juega en casa; a ida y vuelta, la vuelta en casa)
+  pref: {},             // clave → true si es preferente (división, mismoGrupo, puestos, bombos; en grupos: bombos, div, anterior)
 });
 
 const MODOS_BOMBOS = {
@@ -13197,6 +13201,272 @@ function hayEmparejamientoPerfecto(lista, vale) {
   return emparejamientoMaximo(n, adj).every(m => m !== -1);
 }
 
+// Emparejamiento de peso máximo en un grafo general (Edmonds con duales,
+// O(n³)). aristas = [[i, j, peso]] con pesos enteros >= 0; maxCard = true
+// busca primero el máximo número de parejas y, entre ellas, el mayor peso.
+// Devuelve match[v] (−1 si v queda sin pareja).
+function emparejamientoPesoMaximo(nv, aristasIn, maxCard = true) {
+  const mate = new Array(nv).fill(-1);
+  if (!aristasIn.length || !nv) return mate;
+  // Pesos ×2: así todas las holguras y los deltas son enteros.
+  const aristas = aristasIn.map(([i, j, w]) => [i, j, 2 * w]);
+  const nE = aristas.length;
+  let maxPeso = 0;
+  aristas.forEach(([, , w]) => { if (w > maxPeso) maxPeso = w; });
+  const extremo = [];
+  aristas.forEach(([i, j]) => extremo.push(i, j));
+  const vecinos = Array.from({ length: nv }, () => []);
+  aristas.forEach(([i, j], k) => { vecinos[i].push(2 * k + 1); vecinos[j].push(2 * k); });
+  const label = new Array(2 * nv).fill(0), labelend = new Array(2 * nv).fill(-1);
+  const inblossom = [...Array(nv).keys()];
+  const bparent = new Array(2 * nv).fill(-1), bchilds = new Array(2 * nv).fill(null);
+  const bbase = [...Array(nv).keys(), ...new Array(nv).fill(-1)];
+  const bendps = new Array(2 * nv).fill(null);
+  const bestedge = new Array(2 * nv).fill(-1), bbestedges = new Array(2 * nv).fill(null);
+  const libres = []; for (let b = 2 * nv - 1; b >= nv; b--) libres.push(b);
+  const dual = [...new Array(nv).fill(maxPeso), ...new Array(nv).fill(0)];
+  const allowedge = new Array(nE).fill(false);
+  let cola = [];
+  const at = (arr, j) => arr[((j % arr.length) + arr.length) % arr.length];
+  const slack = k => { const [i, j, w] = aristas[k]; return dual[i] + dual[j] - w; };
+  const hojas = (b, out = []) => {
+    if (b < nv) out.push(b);
+    else for (const t of bchilds[b]) { if (t < nv) out.push(t); else hojas(t, out); }
+    return out;
+  };
+  const asignar = (w, t, p) => {
+    const b = inblossom[w];
+    label[w] = label[b] = t; labelend[w] = labelend[b] = p; bestedge[w] = bestedge[b] = -1;
+    if (t === 1) cola.push(...hojas(b));
+    else if (t === 2) { const base = bbase[b]; asignar(extremo[mate[base]], 1, mate[base] ^ 1); }
+  };
+  const explorar = (v, w) => {
+    const camino = []; let base = -1;
+    while (v !== -1 || w !== -1) {
+      let b = inblossom[v];
+      if (label[b] & 4) { base = bbase[b]; break; }
+      camino.push(b); label[b] = 5;
+      if (labelend[b] === -1) v = -1;
+      else { v = extremo[labelend[b]]; b = inblossom[v]; v = extremo[labelend[b]]; }
+      if (w !== -1) { const t = v; v = w; w = t; }
+    }
+    camino.forEach(b => { label[b] = 1; });
+    return base;
+  };
+  const anadirFlor = (base, k) => {
+    let [v, w] = aristas[k];
+    const bb = inblossom[base]; let bv = inblossom[v], bw = inblossom[w];
+    const b = libres.pop();
+    bbase[b] = base; bparent[b] = -1; bparent[bb] = b;
+    let path = [], endps = [];
+    while (bv !== bb) {
+      bparent[bv] = b; path.push(bv); endps.push(labelend[bv]);
+      v = extremo[labelend[bv]]; bv = inblossom[v];
+    }
+    path.push(bb); path.reverse(); endps.reverse(); endps.push(2 * k);
+    while (bw !== bb) {
+      bparent[bw] = b; path.push(bw); endps.push(labelend[bw] ^ 1);
+      w = extremo[labelend[bw]]; bw = inblossom[w];
+    }
+    bchilds[b] = path; bendps[b] = endps;
+    label[b] = 1; labelend[b] = labelend[bb]; dual[b] = 0;
+    hojas(b).forEach(x => { if (label[inblossom[x]] === 2) cola.push(x); inblossom[x] = b; });
+    const mejorA = new Array(2 * nv).fill(-1);
+    for (const s of path) {
+      const listas = bbestedges[s] === null ? hojas(s).map(x => vecinos[x].map(p => p >> 1)) : [bbestedges[s]];
+      for (const lista of listas) for (const k2 of lista) {
+        let [i, j] = aristas[k2];
+        if (inblossom[j] === b) { const t = i; i = j; j = t; }
+        const bj = inblossom[j];
+        if (bj !== b && label[bj] === 1 && (mejorA[bj] === -1 || slack(k2) < slack(mejorA[bj]))) mejorA[bj] = k2;
+      }
+      bbestedges[s] = null; bestedge[s] = -1;
+    }
+    bbestedges[b] = mejorA.filter(k2 => k2 !== -1);
+    bestedge[b] = -1;
+    for (const k2 of bbestedges[b]) if (bestedge[b] === -1 || slack(k2) < slack(bestedge[b])) bestedge[b] = k2;
+  };
+  const expandir = (b, fin) => {
+    for (const s of bchilds[b]) {
+      bparent[s] = -1;
+      if (s < nv) inblossom[s] = s;
+      else if (fin && dual[s] === 0) expandir(s, fin);
+      else hojas(s).forEach(x => { inblossom[x] = s; });
+    }
+    if (!fin && label[b] === 2) {
+      const hijos = bchilds[b], eps = bendps[b];
+      const entrada = inblossom[extremo[labelend[b] ^ 1]];
+      let j = hijos.indexOf(entrada), paso, truco;
+      if (j & 1) { j -= hijos.length; paso = 1; truco = 0; } else { paso = -1; truco = 1; }
+      let p = labelend[b];
+      while (j !== 0) {
+        label[extremo[p ^ 1]] = 0;
+        label[extremo[at(eps, j - truco) ^ truco ^ 1]] = 0;
+        asignar(extremo[p ^ 1], 2, p);
+        allowedge[at(eps, j - truco) >> 1] = true;
+        j += paso;
+        p = at(eps, j - truco) ^ truco;
+        allowedge[p >> 1] = true;
+        j += paso;
+      }
+      let bv = at(hijos, j);
+      label[extremo[p ^ 1]] = label[bv] = 2;
+      labelend[extremo[p ^ 1]] = labelend[bv] = p;
+      bestedge[bv] = -1;
+      j += paso;
+      while (at(hijos, j) !== entrada) {
+        bv = at(hijos, j);
+        if (label[bv] === 1) { j += paso; continue; }
+        const hs = hojas(bv);
+        let v = hs.find(x => label[x] !== 0);
+        if (v === undefined) v = hs[hs.length - 1];
+        if (label[v] !== 0) {
+          label[v] = 0;
+          label[extremo[mate[bbase[bv]]]] = 0;
+          asignar(v, 2, labelend[v]);
+        }
+        j += paso;
+      }
+    }
+    label[b] = labelend[b] = -1;
+    bchilds[b] = bendps[b] = null;
+    bbase[b] = -1; bbestedges[b] = null; bestedge[b] = -1;
+    libres.push(b);
+  };
+  const aumentarFlor = (b, v) => {
+    let t = v;
+    while (bparent[t] !== b) t = bparent[t];
+    if (t >= nv) aumentarFlor(t, v);
+    const hijos = bchilds[b], eps = bendps[b];
+    const i = hijos.indexOf(t);
+    let j = i, paso, truco;
+    if (i & 1) { j -= hijos.length; paso = 1; truco = 0; } else { paso = -1; truco = 1; }
+    while (j !== 0) {
+      j += paso;
+      t = at(hijos, j);
+      const p = at(eps, j - truco) ^ truco;
+      if (t >= nv) aumentarFlor(t, extremo[p]);
+      j += paso;
+      t = at(hijos, j);
+      if (t >= nv) aumentarFlor(t, extremo[p ^ 1]);
+      mate[extremo[p]] = p ^ 1;
+      mate[extremo[p ^ 1]] = p;
+    }
+    bchilds[b] = [...hijos.slice(i), ...hijos.slice(0, i)];
+    bendps[b] = [...eps.slice(i), ...eps.slice(0, i)];
+    bbase[b] = bbase[bchilds[b][0]];
+  };
+  const aumentar = k => {
+    const [v, w] = aristas[k];
+    for (let [s, p] of [[v, 2 * k + 1], [w, 2 * k]]) {
+      for (;;) {
+        const bs = inblossom[s];
+        if (bs >= nv) aumentarFlor(bs, s);
+        mate[s] = p;
+        if (labelend[bs] === -1) break;
+        const t = extremo[labelend[bs]], bt = inblossom[t];
+        s = extremo[labelend[bt]];
+        const j = extremo[labelend[bt] ^ 1];
+        if (bt >= nv) aumentarFlor(bt, j);
+        mate[j] = labelend[bt];
+        p = labelend[bt] ^ 1;
+      }
+    }
+  };
+  for (let etapa = 0; etapa < nv; etapa++) {
+    label.fill(0); bestedge.fill(-1);
+    for (let b = nv; b < 2 * nv; b++) bbestedges[b] = null;
+    allowedge.fill(false); cola = [];
+    for (let v = 0; v < nv; v++) if (mate[v] === -1 && label[inblossom[v]] === 0) asignar(v, 1, -1);
+    let aumentado = false;
+    for (;;) {
+      while (cola.length && !aumentado) {
+        const v = cola.pop();
+        for (const p of vecinos[v]) {
+          const k = p >> 1, w = extremo[p];
+          if (inblossom[v] === inblossom[w]) continue;
+          let ks = 0;
+          if (!allowedge[k]) { ks = slack(k); if (ks <= 0) allowedge[k] = true; }
+          if (allowedge[k]) {
+            if (label[inblossom[w]] === 0) asignar(w, 2, p ^ 1);
+            else if (label[inblossom[w]] === 1) {
+              const base = explorar(v, w);
+              if (base >= 0) anadirFlor(base, k);
+              else { aumentar(k); aumentado = true; break; }
+            } else if (label[w] === 0) { label[w] = 2; labelend[w] = p ^ 1; }
+          } else if (label[inblossom[w]] === 1) {
+            const b = inblossom[v];
+            if (bestedge[b] === -1 || ks < slack(bestedge[b])) bestedge[b] = k;
+          } else if (label[w] === 0) {
+            if (bestedge[w] === -1 || ks < slack(bestedge[w])) bestedge[w] = k;
+          }
+        }
+      }
+      if (aumentado) break;
+      let tipo = -1, delta = 0, dArista = -1, dFlor = -1;
+      if (!maxCard) { tipo = 1; delta = Math.min(...dual.slice(0, nv)); }
+      for (let v = 0; v < nv; v++) {
+        if (label[inblossom[v]] === 0 && bestedge[v] !== -1) {
+          const d = slack(bestedge[v]);
+          if (tipo === -1 || d < delta) { delta = d; tipo = 2; dArista = bestedge[v]; }
+        }
+      }
+      for (let b = 0; b < 2 * nv; b++) {
+        if (bparent[b] === -1 && label[b] === 1 && bestedge[b] !== -1) {
+          const d = slack(bestedge[b]) / 2;
+          if (tipo === -1 || d < delta) { delta = d; tipo = 3; dArista = bestedge[b]; }
+        }
+      }
+      for (let b = nv; b < 2 * nv; b++) {
+        if (bbase[b] >= 0 && bparent[b] === -1 && label[b] === 2 && (tipo === -1 || dual[b] < delta)) {
+          delta = dual[b]; tipo = 4; dFlor = b;
+        }
+      }
+      if (tipo === -1) { tipo = 1; delta = Math.max(0, Math.min(...dual.slice(0, nv))); }
+      for (let v = 0; v < nv; v++) {
+        if (label[inblossom[v]] === 1) dual[v] -= delta;
+        else if (label[inblossom[v]] === 2) dual[v] += delta;
+      }
+      for (let b = nv; b < 2 * nv; b++) {
+        if (bbase[b] >= 0 && bparent[b] === -1) {
+          if (label[b] === 1) dual[b] += delta; else if (label[b] === 2) dual[b] -= delta;
+        }
+      }
+      if (tipo === 1) break;
+      if (tipo === 2) {
+        allowedge[dArista] = true;
+        let [i, j] = aristas[dArista];
+        if (label[inblossom[i]] === 0) i = j;
+        cola.push(i);
+      } else if (tipo === 3) {
+        allowedge[dArista] = true;
+        cola.push(aristas[dArista][0]);
+      } else if (tipo === 4) expandir(dFlor, false);
+    }
+    if (!aumentado) break;
+    for (let b = nv; b < 2 * nv; b++) {
+      if (bparent[b] === -1 && bbase[b] >= 0 && label[b] === 1 && dual[b] === 0) expandir(b, true);
+    }
+  }
+  return mate.map(p => p >= 0 ? extremo[p] : -1);
+}
+// Mínimo de condiciones preferentes incumplidas al emparejar a todos los de
+// `lista` respetando las obligatorias (vale) — coste(a, b) = las que incumple
+// ese cruce. Infinity si no hay emparejamiento completo.
+function costeMinimoEmparejamiento(lista, vale, coste) {
+  const n = lista.length;
+  if (n % 2) return Infinity;
+  if (!n) return 0;
+  const ars = [];
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (vale(lista[i], lista[j])) ars.push([i, j, coste(lista[i], lista[j])]);
+  const tope = ars.reduce((m, a) => Math.max(m, a[2]), 0) + 1;
+  const m = emparejamientoPesoMaximo(n, ars.map(([i, j, c]) => [i, j, tope - c]));
+  if (m.some(x => x === -1)) return Infinity;
+  let total = 0;
+  m.forEach((j, i) => { if (i < j) total += coste(lista[i], lista[j]); });
+  return total;
+}
+
 // Cabezas de serie que hay que separar en el cuadro (2 o 4 mejores del ranking).
 const nCabezasSorteo = cond => cond.cabezas === 'cuartos' ? 4 : cond.cabezas === 'mitades' ? 2 : 0;
 
@@ -13215,29 +13485,41 @@ function reglasCruceSorteo(cond, info, cabezas) {
 }
 
 // Sorteo de cruces con condiciones. info = infoSorteo(...); opciones =
-// { idaVuelta, fijo }. Devuelve { pares: [{ local, visitante, exento, desc }] }
-// o { error, quitar: [textos de las condiciones que, quitándolas, lo harían posible] }.
+// { idaVuelta, fijo }. Devuelve { pares: [{ local, visitante, exento, desc }],
+// cabezas, incumplidas: [textos de las preferentes que no se han podido
+// cumplir], coste } o { error, quitar: [textos de las condiciones que,
+// quitándolas, lo harían posible] }.
 function sortearCrucesConCondiciones(equipos, exentos, info, cond, { idaVuelta = false, fijo = false } = {}) {
   const todos = [...equipos, ...exentos];
   const nCab = fijo ? nCabezasSorteo(cond) : 0;
   const cabezas = new Set(nCab && todos.every(id => info[id]?.rank) ? [...todos].sort((a, b) => info[a].rank - info[b].rank).slice(0, nCab) : []);
   const inf = id => ({ ...(info[id] || {}), cabeza: cabezas.has(id) });
-  const reglas = reglasCruceSorteo(cond, info, cabezas);
+  const todas = reglasCruceSorteo(cond, info, cabezas);
+  const esPref = ([k]) => k !== 'cabezas' && !!cond.pref?.[k];
+  const reglas = todas.filter(x => !esPref(x)), prefs = todas.filter(esPref);
   const valeCon = rs => (a, b) => { const A = inf(a), B = inf(b); return rs.every(([, , f]) => f(A, B)); };
   const vale = valeCon(reglas);
+  // Preferentes que incumple un cruce.
+  const coste = (a, b) => { const A = inf(a), B = inf(b); return prefs.reduce((n, [, , f]) => n + (f(A, B) ? 0 : 1), 0); };
   if (equipos.length % 2) return { error: 'Número impar de equipos: marca un exento más o quita un equipo' };
   if (!hayEmparejamientoPerfecto(equipos, vale)) {
     const quitar = reglas.filter(([k]) => hayEmparejamientoPerfecto(equipos, valeCon(reglas.filter(([k2]) => k2 !== k)))).map(([, t]) => t);
     const imposibles = reglas.filter(r => !hayEmparejamientoPerfecto(equipos, valeCon([r]))).map(([, t]) => t);
     return { error: 'Con estas condiciones no hay ningún emparejamiento posible.', quitar, imposibles };
   }
-  // Las bolas: sale un equipo y después su rival entre los posibles.
+  // Las bolas: sale un equipo y después su rival entre los posibles. Con
+  // preferentes, solo los que dejan al resto con el mínimo de incumplimientos.
+  const costeTotal = prefs.length ? costeMinimoEmparejamiento(equipos, vale, coste) : 0;
+  let objetivo = costeTotal;
   let quedan = barajar(equipos);
   const pares = [];
   while (quedan.length) {
     const a = quedan[0], resto = quedan.slice(1);
-    const b = barajar(resto).find(x => vale(a, x) && hayEmparejamientoPerfecto(resto.filter(y => y !== x), vale));
+    const b = barajar(resto).find(x => vale(a, x) && (prefs.length
+      ? coste(a, x) <= objetivo && coste(a, x) + costeMinimoEmparejamiento(resto.filter(y => y !== x), vale, coste) === objetivo
+      : hayEmparejamientoPerfecto(resto.filter(y => y !== x), vale)));
     if (!b) return { error: 'No se pudo completar el sorteo' }; // no debería pasar (se comprobó antes)
+    objetivo -= prefs.length ? coste(a, b) : 0;
     quedan = resto.filter(y => y !== b);
     let [l, v] = [a, b];
     if (cond.localia === 'mejor' && info[a]?.rank && info[b]?.rank) {
@@ -13247,6 +13529,10 @@ function sortearCrucesConCondiciones(equipos, exentos, info, cond, { idaVuelta =
     }
     pares.push({ local: l, visitante: v, exento: false });
   }
+  const incumplidas = prefs.map(([, t, f]) => {
+    const n = pares.filter(x => !f(inf(x.local), inf(x.visitante))).length;
+    return n ? `${t}: no se cumple en ${n} cruce${n === 1 ? '' : 's'}` : null;
+  }).filter(Boolean);
   let res = [...pares, ...barajar(exentos).map(id => ({ local: id, visitante: null, exento: true }))];
   if (nCab && cabezas.size === nCab) {
     // Cuadro fijo: cada cabeza de serie en una mitad (o un cuarto) distinta;
@@ -13278,14 +13564,14 @@ function sortearCrucesConCondiciones(equipos, exentos, info, cond, { idaVuelta =
     for (let k = 0, p = 0, e = 0; k < total; k++) out.push(huecos.has(k) ? exB[e++] : pares[p++]);
     res = out;
   }
-  return { pares: res, cabezas: [...cabezas] };
+  return { pares: res, cabezas: [...cabezas], incumplidas, coste: costeTotal };
 }
 
 // Mensaje cuando un sorteo es imposible: qué condición quitar o cuáles son
 // imposibles por sí solas.
 function mensajeSorteoImposible(r) {
   if (!r.quitar) return r.error;
-  if (r.quitar.length) return `${r.error} Sería posible quitando: ${r.quitar.join(', o ')}.`;
+  if (r.quitar.length) return `${r.error} Sería posible quitando (o marcando como preferente): ${r.quitar.join(', o ')}.`;
   if (r.imposibles?.length) return `${r.error} ${r.imposibles.length === 1 ? 'Esta condición es imposible' : 'Estas condiciones son imposibles'} por sí sola${r.imposibles.length === 1 ? '' : 's'}: ${r.imposibles.join('; ')}.`;
   return `${r.error} Ninguna condición sola lo impide: es la combinación; relaja alguna o revisa los equipos.`;
 }
@@ -13298,21 +13584,24 @@ function etiquetaSorteo(i, cond) {
 }
 
 // Texto de las condiciones aplicadas (para el anuncio).
-function textoCondicionesSorteo(cond, { idaVuelta = false, fijo = false, modo = 'cruces' } = {}) {
+// incumplidas: preferentes que el sorteo no ha podido cumplir del todo.
+function textoCondicionesSorteo(cond, { idaVuelta = false, fijo = false, modo = 'cruces', incumplidas = [] } = {}) {
   const nb = Math.max(0, parseInt(cond.nBombos) || 0);
+  const pf = k => cond.pref?.[k] ? ' (preferente)' : '';
   const rk = { fantasy: `Liga Fantástica${cond.jornadaF ? ` (J${cond.jornadaF})` : ''}`, filfa: 'Liga FILFA', grupo: 'puesto en la fase de grupos' }[cond.ranking];
-  return [
+  const txt = [
     rk && `ranking: ${rk}`,
-    nb > 0 && `${nb} bombos${cond.bombosManual ? ' (a mano)' : ''}${modo === 'grupos' ? ', un equipo de cada bombo por grupo' : cond.modoBombos !== 'libre' ? `, ${MODOS_BOMBOS[cond.modoBombos].toLowerCase()}` : ''}`,
-    ...(modo === 'grupos' ? limitesDivisionGrupos(cond).map(({ div, min, max }) => textoLimiteDivision(min, max, cond.nombreDiv?.(div) || `División ${div}`)) : []),
-    modo === 'grupos' && parseInt(cond.maxAnt) > 0 && `máximo ${parseInt(cond.maxAnt)} del mismo grupo anterior por grupo`,
-    cond.division === 'evitar' && 'sin rivales de la misma división',
-    cond.division === 'misma' && 'solo rivales de la misma división',
-    cond.mismoGrupo && 'sin rivales del mismo grupo',
-    cond.puestos && 'sin rivales del mismo puesto de grupo',
+    nb > 0 && `${nb} bombos${cond.bombosManual ? ' (a mano)' : ''}${modo === 'grupos' ? `, un equipo de cada bombo por grupo${pf('bombos')}` : cond.modoBombos !== 'libre' ? `, ${MODOS_BOMBOS[cond.modoBombos].toLowerCase()}${pf('bombos')}` : ''}`,
+    ...(modo === 'grupos' ? limitesDivisionGrupos(cond).map(({ div, min, max }) => textoLimiteDivision(min, max, cond.nombreDiv?.(div) || `División ${div}`) + pf('div')) : []),
+    modo === 'grupos' && parseInt(cond.maxAnt) > 0 && `máximo ${parseInt(cond.maxAnt)} del mismo grupo anterior por grupo${pf('anterior')}`,
+    cond.division === 'evitar' && `sin rivales de la misma división${pf('division')}`,
+    cond.division === 'misma' && `solo rivales de la misma división${pf('division')}`,
+    cond.mismoGrupo && `sin rivales del mismo grupo${pf('mismoGrupo')}`,
+    cond.puestos && `sin rivales del mismo puesto de grupo${pf('puestos')}`,
     fijo && cond.cabezas !== 'no' && `cabezas de serie separadas por ${cond.cabezas}`,
     cond.localia === 'mejor' && rk && (idaVuelta ? 'el mejor clasificado juega la vuelta en casa' : 'el mejor clasificado juega en casa'),
   ].filter(Boolean).join('; ');
+  return incumplidas?.length ? `${txt}. No se ha podido cumplir del todo: ${incumplidas.join('; ')}` : txt;
 }
 
 // Datos para los rankings del sorteo (se leen solo cuando hacen falta):
@@ -13359,6 +13648,15 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
   const ultimaJ = listos ? datos.jornadas[datos.jornadas.length - 1] : null;
   const porRank = (a, b) => (info[a]?.rank ?? 1e9) - (info[b]?.rank ?? 1e9) || nom(a).localeCompare(nom(b), 'es');
   const sinBombo = nb > 0 ? equipos.filter(id => !info[id]?.bombo) : [];
+  // Selector obligatoria / preferente de una condición.
+  const pref = k => (
+    <select value={cond.pref?.[k] ? 'p' : 'o'} title="Obligatoria: el sorteo solo vale si se cumple. Preferente: se cumple siempre que se pueda y, si no, se incumple lo menos posible."
+            onChange={e => setCond(c => ({ ...c, pref: { ...(c.pref || {}), [k]: e.target.value === 'p' } }))}
+            style={{ ...sel, fontSize: '.72rem', padding: '.1rem .25rem' }}>
+      <option value="o">Obligatoria</option>
+      <option value="p">Preferente</option>
+    </select>
+  );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '.3rem', marginBottom: '.45rem', padding: '.4rem .5rem', borderRadius: 7, background: 'var(--fondo-sub)' }}>
       <strong style={{ fontSize: '.78rem' }}>Condiciones del sorteo 🎲</strong>
@@ -13388,6 +13686,7 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
             <input type="checkbox" checked={!!cond.bombosGrupo} onChange={() => set('bombosGrupo', !cond.bombosGrupo)} />
             Bombos: un equipo de cada bombo por grupo{equipos.length ? ` (${Math.ceil(equipos.length / nGrupos)} bombos de ${nGrupos})` : ''}
           </label>
+          {cond.bombosGrupo && pref('bombos')}
           {cond.bombosGrupo && (
             <label style={{ display: 'flex', alignItems: 'center', gap: '.25rem', cursor: 'pointer' }}>
               <input type="checkbox" checked={!!cond.bombosManual} onChange={() => set('bombosManual', !cond.bombosManual)} /> a mano
@@ -13407,6 +13706,7 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
           <label style={{ display: 'flex', alignItems: 'center', gap: '.25rem', cursor: 'pointer' }}>
             <input type="checkbox" checked={!!cond.bombosManual} onChange={() => set('bombosManual', !cond.bombosManual)} /> a mano
           </label>
+          {cond.modoBombos !== 'libre' && pref('bombos')}
         </>}
         {nb > 0 && !cond.bombosManual && !conRanking && <span style={aviso}>Elige un ranking para repartirlos (o asígnalos a mano).</span>}
       </div>
@@ -13437,7 +13737,8 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
       {enGrupos ? <>
         {divisiones.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '.2rem' }}>
-            <span>Equipos de cada división por grupo <span style={{ color: 'var(--texto2)', fontSize: '.72rem' }}>(vacío = sin límite)</span>:</span>
+            <span style={fila}>Equipos de cada división por grupo <span style={{ color: 'var(--texto2)', fontSize: '.72rem' }}>(vacío = sin límite)</span>:
+              {limitesDivisionGrupos(cond).length > 0 && pref('div')}</span>
             {divisiones.map(dv => {
               const l = cond.divLimites?.[dv.id] || {};
               const setL = (k, v) => setCond(c => ({ ...c, divLimites: { ...c.divLimites, [dv.id]: { ...(c.divLimites?.[dv.id] || {}), [k]: v } } }));
@@ -13458,6 +13759,7 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
             <span>Máximo del mismo grupo anterior por grupo:</span>
             <input type="number" min="1" value={cond.maxAnt ?? ''} placeholder="sin límite" onChange={e => set('maxAnt', e.target.value)}
                    style={{ ...sel, width: 90, textAlign: 'center' }} />
+            {parseInt(cond.maxAnt) > 0 && pref('anterior')}
           </div>
         )}
       </> : <>
@@ -13468,11 +13770,15 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
           <option value="evitar">No se cruzan equipos de la misma división</option>
           <option value="misma">Solo se cruzan equipos de la misma división</option>
         </select>
+        {cond.division !== 'no' && pref('division')}
       </div>
       {hayGrupos && [['mismoGrupo', 'Sin rivales del mismo grupo'], ['puestos', 'Sin rivales del mismo puesto (un 1.º no se cruza con otro 1.º…)']].map(([k, t]) => (
-        <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '.35rem', cursor: 'pointer' }}>
-          <input type="checkbox" checked={!!cond[k]} onChange={() => set(k, !cond[k])} /> {t}
-        </label>
+        <div key={k} style={fila}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '.35rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={!!cond[k]} onChange={() => set(k, !cond[k])} /> {t}
+          </label>
+          {cond[k] && pref(k)}
+        </div>
       ))}
       {cuadroFijo && (
         <div style={fila}>
@@ -13495,7 +13801,7 @@ function PanelCondicionesSorteo({ modo = 'cruces', cond, setCond, datos, federac
       </div>
       </>}
       <span style={{ fontSize: '.72rem', color: 'var(--texto2)' }}>
-        Todas las condiciones son obligatorias; los equipos sin ese dato (sin división, sin grupo…) no tienen esa restricción y, en el ranking, van al final.
+        Las condiciones obligatorias se cumplen siempre; las preferentes, siempre que se pueda y, si no, se incumplen lo menos posible (todas pesan igual) y el resultado dice cuántas veces. Los equipos sin ese dato (sin división, sin grupo…) no tienen esa restricción y, en el ranking, van al final.
         {enGrupos ? ' Los grupos quedan equilibrados (como mucho uno de diferencia) y el sorteo nunca se queda atascado: cada bola solo va a un grupo si el resto aún se puede repartir.'
                   : ' El sorteo nunca se queda atascado: solo admite un rival si los demás aún pueden emparejarse.'}
       </span>
@@ -13546,8 +13852,12 @@ const textoLimiteDivision = (min, max, nombre) =>
 //  · cond.maxAnt: máximo de equipos de un mismo grupo de la fase anterior.
 // Las bolas salen bombo a bombo (o al azar sin bombos) y cada una va a un
 // grupo al azar entre los que aún permiten completar el sorteo.
-// Devuelve { grupos: [{ nombre, ids }], bolas: [{ id, grupo, bombo }] } o
-// { error, quitar: [condiciones que, quitándolas, lo harían posible] }.
+// Una condición preferente (cond.pref: bombos, div, anterior) se relaja paso
+// a paso (máximo +1, mínimo −1) lo justo para que el reparto sea posible: se
+// busca la menor relajación total (todas pesan igual).
+// Devuelve { grupos: [{ nombre, ids }], bolas: [{ id, grupo, bombo }],
+// incumplidas: [textos] } o { error, quitar: [condiciones que, quitándolas,
+// lo harían posible] }.
 function sortearGruposConCondiciones(equipos, nG, info, cond) {
   const n = equipos.length;
   if (nG < 1 || n < 2 * nG) return { error: 'Hacen falta al menos 2 equipos por grupo.' };
@@ -13566,22 +13876,39 @@ function sortearGruposConCondiciones(equipos, nG, info, cond) {
   // Resolutor: ¿se pueden colocar los equipos que faltan? Los equipos con las
   // mismas claves son intercambiables (se agrupan por "tipo") y dos grupos en
   // el mismo estado también (solo se prueba uno): así la búsqueda es pequeña.
-  const crearEstado = rs => {
+  // E.V (opcional): por cada preferente relajada, cuántos grupos pueden
+  // incumplirla tal como se pidió (claveOrig: clave → { i, lim } original).
+  const crearEstado = (rs, V = null) => {
     const claves = id => rs.flatMap(([, , f]) => f(id));
-    return { rs, claves, minimos: rs.flatMap(r => r[3] || []), tam: new Array(nG).fill(0), cnt: Array.from({ length: nG }, () => new Map()), nTecho: 0 };
+    return { rs, claves, minimos: rs.flatMap(r => r[3] || []), tam: new Array(nG).fill(0), cnt: Array.from({ length: nG }, () => new Map()), nTecho: 0,
+             V, vio: V ? V.map(() => 0) : null };
   };
+  // ¿El grupo g supera algún máximo original de la preferente i?
+  const excede = (E, g, i) => [...E.cnt[g]].some(([k, c]) => { const o = claveOrig.get(k); return o && o.i === i && c > o.lim; });
+  const reglasTocadas = ks => [...new Set(ks.map(([k]) => claveOrig.get(k)?.i).filter(i => i != null))];
   const cabe = (E, ks, g) => {
     const t = E.tam[g];
     if (t >= techo) return false;
     if (techo > piso && t + 1 === techo && E.nTecho >= extra) return false;
-    return ks.every(([k, lim]) => (E.cnt[g].get(k) || 0) < lim);
+    if (!ks.every(([k, lim]) => (E.cnt[g].get(k) || 0) < lim)) return false;
+    if (E.V) for (const i of reglasTocadas(ks)) {
+      if (E.vio[i] < E.V[i] || excede(E, g, i)) continue;
+      if (ks.some(([k]) => { const o = claveOrig.get(k); return o?.i === i && (E.cnt[g].get(k) || 0) + 1 > o.lim; })) return false;
+    }
+    return true;
   };
   const poner = (E, ks, g, d) => {
     if (d > 0 && E.tam[g] + 1 === techo && techo > piso) E.nTecho++;
     if (d < 0 && E.tam[g] === techo && techo > piso) E.nTecho--;
     E.tam[g] += d;
+    const tocadas = E.V ? reglasTocadas(ks) : [];
+    const antes = tocadas.map(i => excede(E, g, i));
     ks.forEach(([k]) => E.cnt[g].set(k, (E.cnt[g].get(k) || 0) + d));
+    tocadas.forEach((i, x) => { E.vio[i] += (excede(E, g, i) ? 1 : 0) - (antes[x] ? 1 : 0); });
   };
+  // Al final: grupos que incumplen cada preferente (máximos o mínimos originales).
+  const finalOk = E => !E.V || E.V.every((v, i) => E.cnt.filter((_, g) => excede(E, g, i)
+    || (prefs[i][3] || []).some(([k, m]) => (E.cnt[g].get(k) || 0) < m)).length <= v);
   const firma = (E, g) => E.tam[g] + '|' + [...E.cnt[g]].filter(([, c]) => c).map(([k, c]) => k + ':' + c).sort().join(',');
   const LIMITE = 200000;
   // tipos: [{ ks, n }]. Devuelve true / false / null (búsqueda demasiado larga).
@@ -13592,7 +13919,7 @@ function sortearGruposConCondiciones(equipos, nG, info, cond) {
       if (++pasos > LIMITE) throw new Error('limite');
       const quedan = tipos.reduce((s, t) => s + t.n, 0);
       const falta = (g, k, m) => Math.max(0, m - (E.cnt[g].get(k) || 0));
-      if (!quedan) return E.minimos.every(([k, m]) => E.cnt.every((_, g) => !falta(g, k, m)));
+      if (!quedan) return E.minimos.every(([k, m]) => E.cnt.every((_, g) => !falta(g, k, m))) && finalOk(E);
       let deficit = 0;
       for (let g = 0; g < nG; g++) deficit += Math.max(0, piso - E.tam[g]);
       if (deficit > quedan) return false;
@@ -13638,15 +13965,59 @@ function sortearGruposConCondiciones(equipos, nG, info, cond) {
     ids.forEach(id => { const ks = E.claves(id); const k = ks.map(x => x.join('=')).join('|'); if (!m.has(k)) m.set(k, { ks, n: 0 }); m.get(k).n++; });
     return [...m.values()];
   };
-  const posibleCon = rs => { const E = crearEstado(rs); return completable(E, tiposDe(E, equipos)); };
-  if (posibleCon(reglas) === false) {
-    const quitar = reglas.filter(([k]) => posibleCon(reglas.filter(([k2]) => k2 !== k)) !== false).map(([, t]) => t);
-    const imposibles = reglas.filter(r => posibleCon([r]) === false).map(([, t]) => t);
+  const posibleCon = (rs, V = null) => { const E = crearEstado(rs, V); return completable(E, tiposDe(E, equipos)); };
+  const esPref = ([k]) => !!cond.pref?.[k.startsWith('div') ? 'div' : k];
+  const oblig = reglas.filter(x => !esPref(x)), prefs = reglas.filter(esPref);
+  const claveOrig = new Map();
+  prefs.forEach((rg, i) => equipos.forEach(id => rg[2](id).forEach(([k, lim]) => claveOrig.set(k, { i, lim }))));
+  if (posibleCon(oblig) === false) {
+    const quitar = oblig.filter(([k]) => posibleCon(oblig.filter(([k2]) => k2 !== k)) !== false).map(([, t]) => t);
+    const imposibles = oblig.filter(r => posibleCon([r]) === false).map(([, t]) => t);
     return { error: 'Con estas condiciones no hay ningún reparto posible.', quitar, imposibles };
   }
+  // Preferentes: la menor relajación total con la que el reparto es posible
+  // (entre las que empatan, una al azar). Con x pasos ya no limitan nada.
+  const relajar = (rg, x) => !x ? rg : [rg[0], rg[1], id => rg[2](id).map(([k, lim]) => [k, lim + x]),
+    (rg[3] || []).map(([k, m]) => [k, m - x]).filter(([, m]) => m > 0)];
+  const topes = prefs.map(rg => techo + (rg[3] || []).reduce((m, [, x]) => Math.max(m, x), 0));
+  let relax = prefs.map(() => 0);
+  if (prefs.length && posibleCon(reglas) === false) {
+    relax = topes;   // si la búsqueda se alarga, se quitan del todo
+    const sumas = (i, s) => i === prefs.length - 1 ? (s <= topes[i] ? [[s]] : [])
+      : Array.from({ length: Math.min(s, topes[i]) + 1 }, (_, x) => sumas(i + 1, s - x).map(v => [x, ...v])).flat();
+    let pruebas = 0;
+    buscar: for (let s = 1; s <= topes.reduce((a, b) => a + b, 0); s++) {
+      for (const v of barajar(sumas(0, s))) {
+        if (++pruebas > 2000) break buscar;
+        if (posibleCon([...oblig, ...prefs.map((rg, i) => relajar(rg, v[i]))]) !== false) { relax = v; break buscar; }
+      }
+    }
+  }
+  const reglasSorteo = [...oblig, ...prefs.map((rg, i) => relajar(rg, relax[i]))];
+  // Con ese límite relajado, el menor número de grupos que lo incumplen.
+  let V = null;
+  const relajadas = relax.map((x, i) => x > 0 ? i : -1).filter(i => i >= 0);
+  if (relajadas.length) {
+    const sumasV = (k, s) => k === relajadas.length - 1 ? (s >= 1 && s <= nG ? [[s]] : [])
+      : Array.from({ length: Math.min(s - (relajadas.length - k - 1), nG) }, (_, x) => sumasV(k + 1, s - x - 1).map(v => [x + 1, ...v])).flat();
+    let pruebas = 0;
+    buscarV: for (let s = relajadas.length; s <= relajadas.length * nG; s++) {
+      for (const v of barajar(sumasV(0, s))) {
+        if (++pruebas > 500) break buscarV;
+        const cand = prefs.map((_, i) => relajadas.includes(i) ? v[relajadas.indexOf(i)] : nG);
+        if (posibleCon(reglasSorteo, cand) !== false) { V = cand; break buscarV; }
+      }
+    }
+  }
+  // Grupos en los que no se cumple una regla tal como se pidió.
+  const gruposQueIncumplen = (rg, grupos) => grupos.filter(g => {
+    const cnt = new Map(), lims = new Map();
+    g.ids.forEach(id => rg[2](id).forEach(([k, lim]) => { cnt.set(k, (cnt.get(k) || 0) + 1); lims.set(k, lim); }));
+    return [...cnt].some(([k, c]) => c > lims.get(k)) || (rg[3] || []).some(([k, m]) => (cnt.get(k) || 0) < m);
+  }).length;
 
   for (let intento = 0; intento < 30; intento++) {
-    const E = crearEstado(reglas);
+    const E = crearEstado(reglasSorteo, V);
     // Orden de las bolas: bombo a bombo (al azar dentro de cada uno) o al azar.
     const bolasOrden = conBombos
       ? barajar(equipos).sort((a, b) => (info[a]?.bombo || 99) - (info[b]?.bombo || 99))
@@ -13669,7 +14040,13 @@ function sortearGruposConCondiciones(equipos, nG, info, cond) {
       grupos[g].ids.push(id);
       bolas.push({ id, grupo: grupos[g].nombre, bombo: info[id]?.bombo || null });
     }
-    if (!atascado) return { grupos, bolas };
+    if (!atascado) {
+      const incumplidas = prefs.map(rg => {
+        const n = gruposQueIncumplen(rg, grupos);
+        return n ? `${rg[1]}: no se cumple en ${n} grupo${n === 1 ? '' : 's'}` : null;
+      }).filter(Boolean);
+      return { grupos, bolas, incumplidas };
+    }
   }
   return { error: 'No se pudo completar el sorteo con estas condiciones; prueba de nuevo o relaja alguna.' };
 }
@@ -13789,15 +14166,19 @@ function calendarioSuizoPrevio(equipos, nRondas) {
 
 // Ronda del suizo con condiciones (bombos, división, localía): reutiliza el
 // sorteo de cruces. Con nº impar descansa uno al azar (de los que permiten
-// emparejar al resto). Devuelve { pares: [[l, v]], descansa } o { error, quitar }.
+// emparejar al resto y, con preferentes, de los que menos incumplen).
+// Devuelve { pares: [[l, v]], descansa, incumplidas } o { error, quitar }.
 function rondaSuizaCondicionada(equipos, info, cond) {
-  let ultimo = null;
+  let ultimo = null, mejor = null;
+  const conPref = Object.values(cond.pref || {}).some(Boolean);
   for (const d of equipos.length % 2 ? barajar(equipos) : [null]) {
     const r = sortearCrucesConCondiciones(equipos.filter(x => x !== d), [], info, cond, {});
-    if (!r.error) return { pares: r.pares.map(x => [x.local, x.visitante]), descansa: d };
-    ultimo = r;
+    if (r.error) { ultimo = r; continue; }
+    if (!mejor || r.coste < mejor.r.coste) mejor = { r, d };
+    if (!conPref || !r.coste) break;
   }
-  return ultimo;
+  if (!mejor) return ultimo;
+  return { pares: mejor.r.pares.map(x => [x.local, x.visitante]), descansa: mejor.d, incumplidas: mejor.r.incumplidas };
 }
 // Sorteo previo con la ronda 1 condicionada: el resto de rondas, al azar sin
 // repetir rival ni descansar dos veces (se reintenta si se queda sin salida).
@@ -13811,7 +14192,7 @@ function calendarioSuizoCondicionado(equipos, nRondas, info, cond) {
       if (descansa) ms.push({ ronda, participante_local_id: descansa, participante_visitante_id: null });
     };
     anotar(1, r1.pares, r1.descansa);
-    const rondas = [{ ronda: 1, pares: r1.pares, descansa: r1.descansa }];
+    const rondas = [{ ronda: 1, pares: r1.pares, descansa: r1.descansa, incumplidas: r1.incumplidas }];
     let ok = true;
     for (let r = 2; r <= nRondas && ok; r++) {
       const hist = historialSuizo(ms);
@@ -13887,7 +14268,7 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
       return;
     }
     const condTxt = { ...condEf, jornadaF: cond.jornadaF ?? datosOk?.jornadas.slice(-1)[0] ?? null };
-    setRes({ ...r, condiciones: textoCondicionesSorteo(condTxt, { modo: 'grupos' }),
+    setRes({ ...r, condiciones: textoCondicionesSorteo(condTxt, { modo: 'grupos', incumplidas: r.incumplidas }),
              bombos: condEf.nBombos ? Array.from({ length: condEf.nBombos }, (_, b) => b + 1)
                .map(b => `Bombo ${b}: ${sel.filter(id => info[id]?.bombo === b).map(nombre).join(', ') || '—'}`) : [] });
     setError('');
@@ -13952,6 +14333,7 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
               </div>
             ))}
           </div>
+          {res.incumplidas?.length > 0 && <div style={{color:'#c77700', fontSize:'.76rem', marginTop:'.35rem'}}>Preferentes no cumplidas del todo: {res.incumplidas.join('; ')}.</div>}
           <div style={{display:'flex', gap:'.5rem', alignItems:'center', marginTop:'.5rem', flexWrap:'wrap'}}>
             {!esPuntos && (
               <label style={{display:'flex', alignItems:'center', gap:'.3rem', cursor:'pointer'}}>
@@ -16010,12 +16392,12 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       const d = x.exento ? etq(x.local) : [etq(x.local), etq(x.visitante)].some(Boolean) ? `${etq(x.local) || '—'} – ${etq(x.visitante) || '—'}` : '';
       return { ...x, desc: d || undefined };
     });
-    setSorteo(s => ({ ...s, preview, patron: false, error: '' }));
+    setSorteo(s => ({ ...s, preview, patron: false, error: '', incumplidas: res.incumplidas }));
   };
   const confirmarSorteo = async () => {
     const { r, preview, patron } = sorteo;
     const condTxt = { ...sorteo.cond, jornadaF: sorteo.cond.jornadaF ?? datosOk?.jornadas.slice(-1)[0] ?? null };
-    const txtCond = !patron ? textoCondicionesSorteo(condTxt, { idaVuelta: idaVueltaR(r), fijo: cuadroFijoR(r) }) : '';
+    const txtCond = !patron ? textoCondicionesSorteo(condTxt, { idaVuelta: idaVueltaR(r), fijo: cuadroFijoR(r), incumplidas: sorteo.incumplidas }) : '';
     const nbS = Math.max(0, parseInt(sorteo.cond.nBombos) || 0);
     const infoB = !patron && nbS > 0 ? infoDe(sorteo) : null;
     const txtBombos = infoB ? Array.from({ length: nbS }, (_, b) => b + 1)
@@ -16168,6 +16550,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                 {x.desc && <span style={{color:'var(--texto2)'}}> · {x.desc}</span>}
               </div>
             ))}
+            {!s.patron && s.incumplidas?.length > 0 && <div style={{color:'#c77700', fontSize:'.76rem', marginTop:'.3rem'}}>Preferentes no cumplidas del todo: {s.incumplidas.join('; ')}.</div>}
             <div style={{display:'flex', gap:'.4rem', alignItems:'center', marginTop:'.4rem', flexWrap:'wrap'}}>
               <button disabled={busy} className="btn-ok" onClick={confirmarSorteo}>Confirmar y publicar</button>
               <span style={{color:'var(--texto2)'}}>Se crean los cruces y sus partidos y se anuncia en el Tablón{fase.cuadro === 'fijo' ? '. En cuadro fijo, el orden marca el cuadro: el ganador del 1 contra el del 2, el del 3 contra el del 4…' : '.'}</span>
@@ -16572,7 +16955,8 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
         setErrorS(mensajeSorteoImposible(r));
         return;
       }
-      const condiciones = textoCondicionesSorteo({ ...condS, jornadaF: condS.jornadaF ?? datosSOk?.jornadas.slice(-1)[0] ?? null });
+      const condiciones = textoCondicionesSorteo({ ...condS, jornadaF: condS.jornadaF ?? datosSOk?.jornadas.slice(-1)[0] ?? null },
+                                                 { incumplidas: (modo === 'previo' ? r[0] : r).incumplidas });
       setPreview((modo === 'previo' ? r : [{ ronda: 1, ...r }]).map((x, i) => i === 0 ? { ...x, condiciones } : x));
       return;
     }
@@ -16739,6 +17123,7 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
                   return `${nom(l)}${et(l)} – ${nom(v)}${et(v)}`;
                 }).join(' · ')}
                 {r.descansa && <em style={{color:'var(--texto2)'}}> · descansa {nom(r.descansa)}</em>}
+                {r.incumplidas?.length > 0 && <div style={{color:'#c77700', fontSize:'.74rem'}}>Preferentes no cumplidas del todo: {r.incumplidas.join('; ')}.</div>}
               </div>
             ))}
             <div style={{display:'flex', gap:'.4rem', alignItems:'center', flexWrap:'wrap', marginTop:'.35rem'}}>

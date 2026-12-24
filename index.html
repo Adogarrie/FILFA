@@ -21666,7 +21666,8 @@ function RecordsPalmares({ records, temporadas }) {
 function PalmaresVista({ federacion, participantes, miParticipanteId }) {
   const datos = usePalmares(federacion?.id);
   const [vista, setVista] = useState('temporadas');
-  const [modoHist, setModoHist] = useState('tabla');   // tabla o mapa (clasificación histórica)
+  const [modoHist, setModoHist] = useState('tabla');
+  const [cuadroAbierto, setCuadroAbierto] = useState(true);   // tabla o mapa (clasificación histórica)
   const [abierto, setAbierto] = useState(null);
   const [tempAbiertas, setTempAbiertas] = useState(null); // null = solo la más reciente
   const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
@@ -21703,6 +21704,15 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
         {subtab('historica', 'Clasificación histórica')}
       </div>
 
+      {vista === 'temporadas' && (
+        <div className="card">
+          <CabeceraPlegable grande abierta={cuadroAbierto} onToggle={() => setCuadroAbierto(!cuadroAbierto)}>
+            🏅 Cuadro de campeones
+            <span style={{fontSize:'.75rem', fontWeight:400, color:'var(--texto2)'}}> · pulsa una celda para ver el podio</span>
+          </CabeceraPlegable>
+          {cuadroAbierto && <div style={{marginTop:'.6rem'}}><CuadroCampeonesPalmares datos={datos} miParticipanteId={miParticipanteId} /></div>}
+        </div>
+      )}
       {vista === 'temporadas' && datos.temporadas.length > 1 && (
         <div style={{display:'flex', justifyContent:'flex-end', gap:'.8rem', marginBottom:'.4rem'}}>
           {[['Desplegar todas', new Set(datos.temporadas.map(t => t.id))], ['Plegar todas', new Set()]].map(([txt, v]) => (
@@ -21943,6 +21953,108 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+// Cuadro de campeones: una fila por temporada y una columna por competición
+// (misma competición = mismo tipo y nombre en todas las temporadas). Cada
+// celda, el campeón; al pulsarla, el podio. Columnas: ligas por división,
+// Liga Fantástica, torneos (cada consolación detrás de su principal), resto.
+function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
+  const [sel, setSel] = useState(null);   // id de la competición abierta
+  const { cols, celda } = useMemo(() => {
+    const porId = Object.fromEntries(datos.competiciones.map(c => [c.id, c]));
+    const grupos = {};
+    datos.competiciones.forEach(c => {
+      const k = clavePalmares(c);
+      const g = grupos[k] = grupos[k] || { clave: k, nombre: c.nombre, tipo: c.tipo, ordenes: [], principal: null, menor: false };
+      g.ordenes.push(c.orden ?? 0);
+      if (esConsolacionPalmares(c) && porId[c.principal_id]) g.principal = clavePalmares(porId[c.principal_id]);
+      if (esMenorPalmares(c)) g.menor = true;
+      if (c.tipo === 'fantasy' || c.tipo === 'quiniela') g.nombre = PALMARES_TIPOS[c.tipo];
+    });
+    const RANGO_TIPO = { liga: 0, fantasy: 1, torneo: 2, quiniela: 3, otra: 4 };
+    const media = g => g.ordenes.reduce((a, b) => a + b, 0) / g.ordenes.length;
+    const div = g => { const n = normPalmares(g.nombre); const k = ORDINALES_DIVISION.findIndex(o => n === o || n.startsWith(o + ' ')); return k >= 0 ? k : 50; };
+    const base = Object.values(grupos).filter(g => !g.principal || !grupos[g.principal])
+      .sort((a, b) => RANGO_TIPO[a.tipo] - RANGO_TIPO[b.tipo] || (a.tipo === 'liga' ? div(a) - div(b) : 0) || media(a) - media(b) || a.nombre.localeCompare(b.nombre, 'es'));
+    const cols = [];
+    base.forEach(g => cols.push(g, ...Object.values(grupos).filter(h => h.principal === g.clave).sort((a, b) => media(a) - media(b))));
+    const celda = {};   // 'temporada_id|clave' → competición
+    datos.competiciones.forEach(c => { celda[`${c.temporada_id}|${clavePalmares(c)}`] = c; });
+    return { cols, celda };
+  }, [datos]);
+  const entradasDe = cid => datos.entradas.filter(e => e.competicion_id === cid);
+  const esPodio = (c, e) => e.puesto === 1 || e.puesto === 2 || e.puesto === 3 || (c.tipo === 'torneo' && e.puesto === PUESTO_EXACTO + 3);
+  const fijo = { position:'sticky', left:0, zIndex:1, background:'var(--modal-bg)' };
+  const th = { fontSize:'.7rem', fontWeight:700, color:'var(--texto2)', padding:'.25rem .35rem', textAlign:'left', whiteSpace:'nowrap', verticalAlign:'bottom' };
+  if (!cols.length) return null;
+  return (
+    <div style={{overflowX:'auto'}}>
+      <table style={{borderCollapse:'separate', borderSpacing:'2px', fontSize:'.76rem'}}>
+        <thead>
+          <tr>
+            <th style={{...th, ...fijo, zIndex:2}}>Temporada</th>
+            {cols.map(g => (
+              <th key={g.clave} style={{...th, opacity: g.menor ? .75 : 1}} title={g.menor ? 'Competición menor: su campeón no cuenta como título' : g.nombre}>
+                {g.principal ? '🩹' : PALMARES_ICONO[g.tipo]} {g.nombre}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {datos.temporadas.map(t => {
+            const abierta = sel && datos.competiciones.find(c => c.id === sel && c.temporada_id === t.id);
+            return (
+              <React.Fragment key={t.id}>
+                <tr>
+                  <td style={{...fijo, fontWeight:700, padding:'.2rem .4rem .2rem 0', whiteSpace:'nowrap'}}>{t.nombre}</td>
+                  {cols.map(g => {
+                    const c = celda[`${t.id}|${g.clave}`];
+                    if (!c) return <td key={g.clave} style={{textAlign:'center', color:'var(--gris)'}}>·</td>;
+                    const campeones = entradasDe(c.id).filter(e => e.puesto === 1);
+                    const mio = campeones.some(e => e.participante_id && e.participante_id === miParticipanteId);
+                    const activa = sel === c.id;
+                    return (
+                      <td key={g.clave} onClick={() => setSel(activa ? null : c.id)}
+                          title={campeones.map(e => e.equipo).join(' y ') || 'Sin campeón registrado'}
+                          style={{cursor:'pointer', padding:'.25rem .45rem', borderRadius:6, whiteSpace:'nowrap', maxWidth:150, overflow:'hidden', textOverflow:'ellipsis',
+                                  background: g.menor ? 'rgba(168,169,173,.14)' : 'rgba(245,166,35,.13)',
+                                  boxShadow: activa ? '0 0 0 2px var(--texto)' : undefined,
+                                  fontWeight: mio ? 800 : 600, color: mio ? 'var(--verde)' : undefined}}>
+                        {campeones.length ? campeones.map(e => e.equipo).join(' y ') : <span style={{color:'var(--texto2)', fontWeight:400}}>—</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+                {abierta && (
+                  <tr><td colSpan={cols.length + 1} style={{padding:0}}>
+                    <div style={{position:'sticky', left:0, display:'inline-block', minWidth:'min(100%, 300px)', background:'var(--fondo-sub)',
+                                 borderRadius:6, padding:'.35rem .6rem', margin:'.1rem 0 .35rem'}}>
+                      <div style={{fontWeight:700, marginBottom:'.15rem'}}>
+                        {esConsolacionPalmares(abierta) ? '🩹' : PALMARES_ICONO[abierta.tipo]} {abierta.nombre} · {t.nombre}
+                        {abierta.participantes ? <span style={{fontWeight:400, color:'var(--texto2)'}}> · {abierta.participantes} equipos</span> : null}
+                      </div>
+                      {entradasDe(abierta.id).filter(e => esPodio(abierta, e))
+                        .sort((a, b) => rangoPuesto(abierta, a.puesto) - rangoPuesto(abierta, b.puesto) || a.equipo.localeCompare(b.equipo, 'es'))
+                        .map(e => (
+                          <div key={e.id} style={{display:'flex', gap:'.5rem', fontWeight: e.participante_id && e.participante_id === miParticipanteId ? 700 : 400}}>
+                            <span style={{minWidth: abierta.tipo === 'torneo' ? 110 : 40, color:'var(--texto2)', whiteSpace:'nowrap'}}>
+                              {medallaPuesto(e.puesto, abierta)} {etiquetaPuesto(abierta, e.puesto)}
+                            </span>
+                            <span>{e.equipo}{e.movimiento === 'ascenso' ? ' ⬆️' : e.movimiento === 'descenso' ? ' ⬇️' : ''}</span>
+                          </div>
+                        ))}
+                      {!entradasDe(abierta.id).some(e => esPodio(abierta, e)) && <div style={{color:'var(--texto2)'}}>Sin podio registrado.</div>}
+                    </div>
+                  </td></tr>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

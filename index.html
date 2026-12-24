@@ -21667,7 +21667,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
   const datos = usePalmares(federacion?.id);
   const [vista, setVista] = useState('temporadas');
   const [modoHist, setModoHist] = useState('tabla');
-  const [cuadroAbierto, setCuadroAbierto] = useState(true);   // tabla o mapa (clasificación histórica)
+  const [cuadroAbierto, setCuadroAbierto] = useState(true);
+  const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);   // tabla o mapa (clasificación histórica)
   const [abierto, setAbierto] = useState(null);
   const [tempAbiertas, setTempAbiertas] = useState(null); // null = solo la más reciente
   const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
@@ -21773,7 +21774,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
           <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap', marginBottom:'.4rem'}}>
             <h2 style={{marginBottom:0}}>Clasificación histórica</h2>
             <div style={{marginLeft:'auto', display:'inline-flex', border:'1.5px solid var(--borde)', borderRadius:8, overflow:'hidden'}}>
-              {[['tabla', '☰ Tabla'], ['mapa', '▦ Mapa']].map(([k, t]) => (
+              {[['tabla', '☰ Tabla'], ['mapa', '▦ Mapa'], ['evolucion', '📈 Evolución']].map(([k, t]) => (
                 <button key={k} onClick={() => setModoHist(k)} aria-pressed={modoHist === k}
                         style={{border:'none', padding:'.25rem .7rem', fontSize:'.8rem', fontWeight:600, cursor:'pointer', fontFamily:'inherit',
                                 background: modoHist === k ? 'var(--borde)' : 'transparent', color: modoHist === k ? '#fff' : 'var(--texto)'}}>{t}</button>
@@ -21782,10 +21783,11 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
           </div>
           <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
             Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.
-            {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : ' Cada columna es una temporada.'}
+            {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : modoHist === 'mapa' ? ' Cada columna es una temporada.' : ''}
           </p>
           {sinPuntos && <div className="empty" style={{marginBottom:'.6rem'}}>El admin todavía no ha asignado puntos a los puestos del palmarés.</div>}
           {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
+          {modoHist === 'evolucion' && <EvolucionPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
           {modoHist === 'tabla' && <div style={{overflowX:'auto'}}>
             <table className="tabla-jugadores">
               <thead>
@@ -21812,6 +21814,9 @@ function PalmaresVista({ federacion, participantes, miParticipanteId }) {
                       </tr>
                       {abierto === eq.clave && (
                         <tr><td colSpan={6} style={{background:'var(--fondo-sub)'}}>
+                          <div style={{background:'var(--modal-bg)', borderRadius:8, padding:'.3rem .5rem', marginBottom:'.4rem', position:'sticky', left:0, maxWidth:'min(640px, calc(100vw - 4.5rem))'}}>
+                            <GraficoEquipoPalmares eq={eq} temporadas={datos.temporadas} colores={colores} />
+                          </div>
                           {eq.entradas.map(e => (
                             <div key={e.id} style={{display:'flex', gap:'.5rem', fontSize:'.8rem', padding:'.12rem 0'}}>
                               <span style={{color:'var(--texto2)', minWidth:58}}>{e.temporada.nombre}</span>
@@ -21961,12 +21966,10 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
 // (misma competición = mismo tipo y nombre en todas las temporadas). Cada
 // celda, el campeón; al pulsarla, el podio. Columnas: ligas por división,
 // Liga Fantástica, torneos (cada consolación detrás de su principal), resto.
-function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
-  const [sel, setSel] = useState(null);   // id de la competición abierta
-  const { cols, celda } = useMemo(() => {
-    const porId = Object.fromEntries(datos.competiciones.map(c => [c.id, c]));
+function columnasPalmares(competiciones) {
+    const porId = Object.fromEntries(competiciones.map(c => [c.id, c]));
     const grupos = {};
-    datos.competiciones.forEach(c => {
+    competiciones.forEach(c => {
       const k = clavePalmares(c);
       const g = grupos[k] = grupos[k] || { clave: k, nombre: c.nombre, tipo: c.tipo, ordenes: [], principal: null, menor: false };
       g.ordenes.push(c.orden ?? 0);
@@ -21981,6 +21984,108 @@ function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
       .sort((a, b) => RANGO_TIPO[a.tipo] - RANGO_TIPO[b.tipo] || (a.tipo === 'liga' ? div(a) - div(b) : 0) || media(a) - media(b) || a.nombre.localeCompare(b.nombre, 'es'));
     const cols = [];
     base.forEach(g => cols.push(g, ...Object.values(grupos).filter(h => h.principal === g.clave).sort((a, b) => media(a) - media(b))));
+    return cols;
+}
+
+// Colores de las competiciones en los gráficos: paleta categórica fija (validada,
+// en orden y sin repetir) por el orden de columnasPalmares; las consolaciones y lo
+// que pase de 8 competiciones, en gris ("Otras"). El color sigue a la
+// competición, no al equipo: es el mismo en todos los gráficos.
+const PALMARES_SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const PALMARES_OTRAS = '#9aa3ad';
+function coloresPalmares(competiciones) {
+  const res = {};
+  let k = 0;
+  columnasPalmares(competiciones).forEach(g => {
+    const color = !g.principal && k < PALMARES_SERIES.length ? PALMARES_SERIES[k++] : null;
+    res[g.clave] = color ? { color, nombre: g.nombre, orden: k } : { color: PALMARES_OTRAS, nombre: 'Otras', orden: 99 };
+  });
+  return res;
+}
+
+// Puntos de un equipo por temporada (columnas, de la más antigua a la más
+// reciente), apilados por competición. Pulsar una barra muestra su desglose.
+function GraficoEquipoPalmares({ eq, temporadas, colores }) {
+  const [sel, setSel] = useState(null);   // temporada_id
+  const cols = [...temporadas].reverse();
+  const porT = {};
+  eq.entradas.forEach(e => { (porT[e.comp.temporada_id] = porT[e.comp.temporada_id] || []).push(e); });
+  const segmentos = tid => {
+    const m = {};
+    (porT[tid] || []).forEach(e => {
+      const c = colores[clavePalmares(e.comp)] || { color: PALMARES_OTRAS, nombre: 'Otras', orden: 99 };
+      const k = c.orden === 99 ? 'otras' : clavePalmares(e.comp);
+      (m[k] = m[k] || { ...c, pts: 0 }).pts += e.pts;
+    });
+    return Object.values(m).filter(x => x.pts > 0).sort((a, b) => a.orden - b.orden);
+  };
+  const total = tid => (porT[tid] || []).reduce((a, e) => a + e.pts, 0);
+  const max = Math.max(0, ...cols.map(t => total(t.id)));
+  if (!max) return null;
+  const tMax = cols.find(t => total(t.id) === max);
+  const H = 110;
+  const leyenda = [...new Map(eq.entradas.map(e => {
+    const c = colores[clavePalmares(e.comp)] || { color: PALMARES_OTRAS, nombre: 'Otras', orden: 99 };
+    return [c.orden === 99 ? 'otras' : c.nombre, c];
+  })).values()].sort((a, b) => a.orden - b.orden);
+  const detalle = sel && porT[sel];
+  return (
+    <div style={{margin:'.3rem 0 .5rem'}}>
+      <div style={{overflowX:'auto'}}>
+        <div style={{display:'inline-flex', alignItems:'flex-end', gap:3, minWidth:'100%', paddingTop:16}}>
+          {cols.map(t => {
+            const segs = segmentos(t.id), tot = total(t.id), activa = sel === t.id;
+            const titulo = `${t.nombre} · ${fmtNumPalmares(tot)} pts` + segs.map(x => `\n${x.nombre}: ${fmtNumPalmares(x.pts)}`).join('');
+            return (
+              <button key={t.id} onClick={() => tot && setSel(activa ? null : t.id)} title={tot ? titulo : `${t.nombre}: no jugó`}
+                      aria-label={tot ? titulo.replace(/\n/g, ', ') : `${t.nombre}: no jugó`} aria-pressed={activa}
+                      style={{flex:'1 0 24px', maxWidth:44, background: activa ? 'var(--fondo-sub)' : 'none', border:'none', borderRadius:6,
+                              padding:'0 2px', cursor: tot ? 'pointer' : 'default', display:'flex', flexDirection:'column', alignItems:'center', fontFamily:'inherit'}}>
+                <div style={{height:H, width:'100%', display:'flex', flexDirection:'column-reverse', alignItems:'center', gap:2, position:'relative'}}>
+                  {segs.map((x, k) => (
+                    <div key={x.nombre} style={{width:'100%', maxWidth:24, height:Math.max(2, (x.pts / max) * (H - 2 * segs.length)),
+                                                background:x.color, borderRadius: k === segs.length - 1 ? '4px 4px 0 0' : 0}} />
+                  ))}
+                  {(t === tMax || activa) && tot > 0 && (
+                    <span style={{fontSize:'.68rem', fontWeight:700, color:'var(--texto)', fontVariantNumeric:'tabular-nums', lineHeight:1}}>{fmtNumPalmares(tot)}</span>
+                  )}
+                </div>
+                <div style={{width:'100%', borderTop:'1px solid var(--gris)', marginTop:0}} />
+                <span style={{fontSize:'.62rem', color:'var(--texto2)', whiteSpace:'nowrap', marginTop:2, fontWeight: activa ? 700 : 400}}>{temporadaCortaPalmares(t.nombre)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.25rem .8rem', fontSize:'.72rem', color:'var(--texto2)', marginTop:'.3rem'}}>
+        {leyenda.map(c => (
+          <span key={c.nombre} style={{display:'inline-flex', alignItems:'center', gap:'.3rem'}}>
+            <span style={{width:10, height:10, borderRadius:3, background:c.color}} />{c.nombre}
+          </span>
+        ))}
+        <span>· Pulsa una barra para ver la temporada</span>
+      </div>
+      {detalle && (
+        <div style={{background:'var(--fondo-sub)', borderRadius:6, padding:'.35rem .6rem', marginTop:'.35rem', fontSize:'.78rem'}}>
+          <div style={{fontWeight:700, marginBottom:'.1rem'}}>{temporadas.find(t => t.id === sel)?.nombre} · {fmtNumPalmares(total(sel))} pts</div>
+          {detalle.map(e => (
+            <div key={e.id} style={{display:'flex', gap:'.5rem', alignItems:'center'}}>
+              <span style={{width:8, height:8, borderRadius:2, flexShrink:0, background:(colores[clavePalmares(e.comp)] || {}).color || PALMARES_OTRAS}} />
+              <span style={{flex:1}}>{esConsolacionPalmares(e.comp) ? '🩹 ' : ''}{e.comp.nombre} · {medallaPuesto(e.puesto, e.comp)} {etiquetaPuesto(e.comp, e.puesto)}
+                {e.movimiento === 'ascenso' ? ' ⬆️' : e.movimiento === 'descenso' ? ' ⬇️' : ''}</span>
+              <span style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{fmtNumPalmares(e.pts)} pts</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
+  const [sel, setSel] = useState(null);   // id de la competición abierta
+  const { cols, celda } = useMemo(() => {
+    const cols = columnasPalmares(datos.competiciones);
     const celda = {};   // 'temporada_id|clave' → competición
     datos.competiciones.forEach(c => { celda[`${c.temporada_id}|${clavePalmares(c)}`] = c; });
     return { cols, celda };
@@ -22059,6 +22164,139 @@ function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
   );
 }
 
+// Evolución del puesto en la clasificación histórica acumulada, temporada a
+// temporada: los 8 primeros de hoy (paleta categórica fija, por su puesto
+// actual) y, si no está entre ellos, tu equipo (en el color del texto).
+// Puestos por debajo de TOPE_EVOLUCION se dibujan en la franja "más abajo".
+const TOPE_EVOLUCION = 15;
+function EvolucionPalmares({ resumen, temporadas, miParticipanteId }) {
+  const [foco, setFoco] = useState(null);     // clave del equipo resaltado
+  const [punto, setPunto] = useState(null);   // { clave, i }
+  const [ancho, setAncho] = useState(600);
+  const caja = useRef(null);
+  useEffect(() => {
+    if (!caja.current || !window.ResizeObserver) return;
+    const ro = new ResizeObserver(([e]) => setAncho(Math.max(280, Math.round(e.contentRect.width))));
+    ro.observe(caja.current);
+    return () => ro.disconnect();
+  }, []);
+  const cols = useMemo(() => [...temporadas].reverse(), [temporadas]);
+  // puestos[clave][i] = { puesto, pts } tras la temporada i (null si aún no tenía puntos)
+  const puestos = useMemo(() => {
+    const idx = Object.fromEntries(cols.map((t, i) => [t.id, i]));
+    const acum = resumen.map(eq => {
+      const pts = cols.map(() => 0), tit = cols.map(() => 0);
+      eq.entradas.forEach(e => {
+        const i = idx[e.comp.temporada_id];
+        if (i == null) return;
+        pts[i] += e.pts;
+        if (e.puesto === 1 && !esMenorPalmares(e.comp)) tit[i]++;
+      });
+      for (let i = 1; i < cols.length; i++) { pts[i] += pts[i - 1]; tit[i] += tit[i - 1]; }
+      return { eq, pts, tit };
+    });
+    const res = {};
+    acum.forEach(a => { res[a.eq.clave] = cols.map(() => null); });
+    cols.forEach((t, i) => {
+      const orden = acum.filter(a => a.pts[i] > 0)
+        .sort((a, b) => b.pts[i] - a.pts[i] || b.tit[i] - a.tit[i] || a.eq.nombre.localeCompare(b.eq.nombre, 'es'));
+      orden.forEach((a, k) => {
+        const prev = k > 0 && orden[k - 1];
+        const puesto = prev && prev.pts[i] === a.pts[i] && prev.tit[i] === a.tit[i] ? res[prev.eq.clave][i].puesto : k + 1;
+        res[a.eq.clave][i] = { puesto, pts: a.pts[i] };
+      });
+    });
+    return res;
+  }, [resumen, cols]);
+  const series = resumen.slice(0, PALMARES_SERIES.length).map((eq, k) => ({ eq, color: PALMARES_SERIES[k] }));
+  const mio = resumen.find(eq => eq.participante_id && eq.participante_id === miParticipanteId);
+  if (mio && !series.some(x => x.eq === mio)) series.push({ eq: mio, color: 'var(--texto)' });
+  if (cols.length < 2 || !series.length) return <div className="empty">Hacen falta al menos dos temporadas en el palmarés.</div>;
+
+  const izq = 28, der = 112, arriba = 14, abajo = 26, alto = 300;
+  const anchoMin = izq + der + cols.length * 19;
+  const estrecho = W => (W - izq - der) / Math.max(1, cols.length - 1) < 34;
+  const W = Math.max(ancho - 2, anchoMin);
+  const x = i => izq + (cols.length === 1 ? 0 : i * (W - izq - der) / (cols.length - 1));
+  const filas = TOPE_EVOLUCION + 1;   // la última = "más abajo"
+  const y = p => arriba + (Math.min(p, filas) - 1) * (alto - arriba - abajo) / (filas - 1);
+  const ultimo = cols.length - 1;
+  // Etiquetas al final de cada línea, separadas al menos 13px.
+  const etiquetas = series.map(x0 => ({ ...x0, p: puestos[x0.eq.clave][ultimo]?.puesto }))
+    .filter(e => e.p).sort((a, b) => a.p - b.p);
+  let yPrev = -Infinity;
+  etiquetas.forEach(e => { e.y = Math.max(y(e.p), yPrev + 13); yPrev = e.y; });
+  const tenue = clave => foco && foco !== clave;
+  const info = punto && puestos[punto.clave]?.[punto.i];
+  const eqPunto = punto && resumen.find(eq => eq.clave === punto.clave);
+
+  return (
+    <div>
+      <div style={{fontSize:'.74rem', color:'var(--texto2)', marginBottom:'.4rem'}}>
+        Puesto en la clasificación histórica sumando hasta cada temporada. Los 8 primeros de hoy{mio && !resumen.slice(0, 8).includes(mio) ? ' y tu equipo' : ''}.
+        Pulsa una línea para resaltarla y un punto para ver su detalle.
+      </div>
+      <div ref={caja} style={{overflowX:'auto'}}>
+        <svg width={W} height={alto} role="img" aria-label="Evolución del puesto histórico por temporada" style={{display:'block', fontFamily:'inherit'}}
+             onClick={e => { if (e.target.tagName === 'svg') { setFoco(null); setPunto(null); } }}>
+          {[1, 5, 10, TOPE_EVOLUCION].map(p => (
+            <g key={p}>
+              <line x1={izq} x2={W - der} y1={y(p)} y2={y(p)} stroke="var(--gris)" strokeWidth={1} opacity={.6} />
+              <text x={izq - 6} y={y(p) + 4} textAnchor="end" fontSize={10} fill="var(--texto2)">{p}º</text>
+            </g>
+          ))}
+          <text x={izq - 6} y={y(filas) + 4} textAnchor="end" fontSize={10} fill="var(--texto2)">&gt;{TOPE_EVOLUCION}</text>
+          {cols.map((t, i) => (
+            (!estrecho(W) || i % 2 === (cols.length - 1) % 2) && <text key={t.id} x={x(i)} y={alto - 8} textAnchor="middle" fontSize={10} fill="var(--texto2)">{temporadaCortaPalmares(t.nombre)}</text>
+          ))}
+          {[...series].reverse().map(({ eq, color }) => {
+            const ps = puestos[eq.clave];
+            const tramos = [];   // líneas solo entre temporadas seguidas con puesto
+            ps.forEach((v, i) => { if (v && ps[i + 1]) tramos.push([i, i + 1]); });
+            const op = tenue(eq.clave) ? .15 : 1;
+            return (
+              <g key={eq.clave} opacity={op} style={{cursor:'pointer'}} onClick={() => setFoco(foco === eq.clave ? null : eq.clave)}>
+                {tramos.map(([a, b]) => (
+                  <g key={a}>
+                    <line x1={x(a)} y1={y(ps[a].puesto)} x2={x(b)} y2={y(ps[b].puesto)} stroke="transparent" strokeWidth={12} />
+                    <line x1={x(a)} y1={y(ps[a].puesto)} x2={x(b)} y2={y(ps[b].puesto)} stroke={color}
+                          strokeWidth={foco === eq.clave ? 3 : 2} strokeLinecap="round" />
+                  </g>
+                ))}
+                {ps.map((v, i) => v && (
+                  <circle key={i} cx={x(i)} cy={y(v.puesto)} r={punto?.clave === eq.clave && punto.i === i ? 6 : 4}
+                          fill={color} stroke="var(--modal-bg)" strokeWidth={2}
+                          onClick={ev => { ev.stopPropagation(); setFoco(eq.clave); setPunto(punto?.clave === eq.clave && punto.i === i ? null : { clave: eq.clave, i }); }}>
+                    <title>{`${eq.nombre} · ${cols[i].nombre}: ${v.puesto}º (${fmtNumPalmares(v.pts)} pts)`}</title>
+                  </circle>
+                ))}
+              </g>
+            );
+          })}
+          {etiquetas.map(e => (
+            <g key={e.eq.clave} opacity={tenue(e.eq.clave) ? .3 : 1} style={{cursor:'pointer'}} onClick={() => setFoco(foco === e.eq.clave ? null : e.eq.clave)}>
+              <circle cx={W - der + 10} cy={e.y} r={4} fill={e.color} />
+              <text x={W - der + 18} y={e.y + 4} fontSize={estrecho(W) ? 10 : 11} fill="var(--texto)"
+                    fontWeight={e.eq.participante_id && e.eq.participante_id === miParticipanteId ? 700 : 500}>
+                {e.p}º {e.eq.nombre.length > 12 ? e.eq.nombre.slice(0, 11) + '…' : e.eq.nombre}<title>{e.eq.nombre}</title>
+              </text>
+            </g>
+          ))}
+        </svg>
+      </div>
+      {info && eqPunto && (
+        <div style={{background:'var(--fondo-sub)', borderRadius:6, padding:'.35rem .6rem', marginTop:'.35rem', fontSize:'.8rem'}}>
+          <strong>{eqPunto.nombre}</strong> tras {cols[punto.i].nombre}: <strong>{info.puesto}º</strong> con {fmtNumPalmares(info.pts)} pts
+          {punto.i > 0 && puestos[punto.clave][punto.i - 1] && (() => {
+            const d = puestos[punto.clave][punto.i - 1].puesto - info.puesto;
+            return <span style={{color:'var(--texto2)'}}> · {d > 0 ? `sube ${d}` : d < 0 ? `baja ${-d}` : 'mantiene el puesto'}{d ? ` (era ${puestos[punto.clave][punto.i - 1].puesto}º)` : ''}</span>;
+          })()}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Títulos de un equipo como chips (vitrina general y ficha del equipo).
 function VitrinaTitulos({ eq, destacado, sinNombre }) {
   const mayores = eq.entradas.filter(e => !esMenorPalmares(e.comp));
@@ -22098,6 +22336,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
   const datos = usePalmares(federacion?.id);
   const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
                           [datos, federacion?.palmares_puntos, participantes]);
+  const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);
   const i = resumen.findIndex(eq => eq.clave === equipoId);
   if (i < 0) return null;
   const eq = resumen[i];
@@ -22110,6 +22349,7 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
         · {eq.nTemporadas} temporada{eq.nTemporadas === 1 ? '' : 's'}
       </p>
       {(eq.titulos > 0 || eq.menores > 0) && <VitrinaTitulos eq={eq} sinNombre />}
+      {datos.temporadas.length > 1 && <GraficoEquipoPalmares eq={eq} temporadas={datos.temporadas} colores={colores} />}
       {mejores.length > 0 && (
         <div style={{fontSize:'.8rem', color:'var(--texto2)', marginTop:'.4rem'}}>
           Podios: {mejores.map(e => `${medallaPuesto(e.puesto, e.comp) || '🏅'} ${e.comp.nombre} ${e.temporada.nombre}${e.comp.tipo === 'torneo' ? ` (${etiquetaPuesto(e.comp, e.puesto)})` : ''}`).join(' · ')}

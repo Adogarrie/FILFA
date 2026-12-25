@@ -156,6 +156,53 @@
     .btn-ok     { padding: .45rem 1rem; border-radius: 8px; border: none;
                   background: #0f2044; color: #fff; cursor: pointer; font-weight: 600; }
 
+    /* ── Botones comunes ───────────────────────────────────────
+       btn + btn-pri (principal) | btn-sec (secundaria) | btn-peligro / btn-peligro-lleno (borrar)
+       | btn-exito / btn-exito-lleno (aprobar, activar, Excel) | btn-acento (acciones especiales:
+       sorteos, draft…) | btn-aviso (precaución). Tamaños: btn-sm, btn-xs. btn-texto = enlace.
+       chip (+ on) = elegir una opción. */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: .3rem;
+           padding: .42rem .95rem; border-radius: 8px; border: 1.5px solid transparent;
+           font-family: inherit; font-size: .85rem; font-weight: 600; line-height: 1.2;
+           cursor: pointer; text-decoration: none;
+           transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
+    .btn-sm { padding: .28rem .7rem; font-size: .8rem; }
+    .btn-xs { padding: .14rem .45rem; font-size: .72rem; border-radius: 6px; }
+    .btn-pri  { background: #0f2044; color: #fff; border-color: #0f2044; }
+    .btn-pri:hover:not(:disabled)  { background: #1a3a6e; border-color: #1a3a6e; }
+    .btn-sec  { background: var(--fondo-alt); color: var(--texto); border-color: var(--borde); }
+    .btn-sec:hover:not(:disabled)  { background: var(--tab-bg); border-color: #0f2044; }
+    .btn-peligro { background: transparent; color: #c82333; border-color: #dc3545; }
+    .btn-peligro:hover:not(:disabled) { background: #fdeaea; }
+    .btn-peligro-lleno { background: #dc3545; color: #fff; border-color: #dc3545; }
+    .btn-peligro-lleno:hover:not(:disabled) { background: #bb2d3b; border-color: #bb2d3b; }
+    .btn-exito { background: transparent; color: #17803d; border-color: #28a745; }
+    .btn-exito:hover:not(:disabled) { background: #e7f6ec; }
+    .btn-exito-lleno { background: #198754; color: #fff; border-color: #198754; }
+    .btn-exito-lleno:hover:not(:disabled) { background: #157347; border-color: #157347; }
+    .btn-acento { background: #0d6efd; color: #fff; border-color: #0d6efd; }
+    .btn-acento:hover:not(:disabled) { background: #0b5ed7; border-color: #0b5ed7; }
+    .btn-aviso { background: #fff6e0; color: #7a5600; border-color: #e0a100; }
+    .btn-aviso:hover:not(:disabled) { background: #ffecb5; }
+    .btn-texto { background: none; border: none; padding: .1rem .25rem; color: var(--verde);
+                 font-family: inherit; font-weight: 600; cursor: pointer; border-radius: 4px; }
+    .btn-texto:hover:not(:disabled) { text-decoration: underline; }
+    .btn-texto.peligro { color: #c82333; }
+    .chip { display: inline-flex; align-items: center; gap: .25rem; padding: .28rem .8rem;
+            border-radius: 16px; border: 1.5px solid var(--borde); background: var(--fondo);
+            color: var(--texto); font-family: inherit; font-size: .8rem; font-weight: 500;
+            cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+    .chip-xs { padding: .16rem .5rem; font-size: .74rem; border-radius: 12px; }
+    .chip:hover:not(:disabled):not(.on) { background: var(--tab-bg); }
+    .chip.on { background: #0f2044; border-color: #0f2044; color: #fff; font-weight: 700; }
+    .btn:focus-visible, .btn-texto:focus-visible, .chip:focus-visible, .tab:focus-visible,
+    .btn-ok:focus-visible, .btn-cancel:focus-visible, .btn-fichar:focus-visible, .btn-full:focus-visible {
+      outline: 2px solid #4c8dff; outline-offset: 2px; }
+    .btn:disabled, .btn-texto:disabled, .chip:disabled, .btn-ok:disabled, .btn-cancel:disabled, .btn-full:disabled {
+      opacity: .5; cursor: not-allowed; }
+    .btn-ok:hover:not(:disabled) { background: #1a3a6e; }
+    .btn-cancel:hover:not(:disabled) { background: var(--tab-bg); }
+
     /* Medallas */
     .medalla-1 { color: var(--oro); }
     .medalla-2 { color: var(--plata); }
@@ -316,9 +363,7 @@ class ErrorBoundary extends React.Component {
         <div className="card" style={{color:'#dc3545', padding:'1.5rem'}}>
           <strong>Error inesperado:</strong> {this.state.error.message}
           <br />
-          <button style={{marginTop:'.75rem', padding:'.35rem .8rem', borderRadius:7,
-                          border:'1.5px solid #dc3545', background:'var(--fondo-alt)', color:'#dc3545',
-                          cursor:'pointer', fontWeight:600}}
+          <button className="btn btn-peligro" style={{marginTop:'.75rem'}}
                   onClick={() => this.setState({error:null})}>
             Reintentar
           </button>
@@ -513,7 +558,7 @@ function Dialogos() {
             <span aria-hidden="true" style={{fontWeight:700}}>{e.icono}</span>
             <span style={{flex:1, whiteSpace:'pre-line'}}>{t.texto}</span>
             <button onClick={() => quitar(t.id)} aria-label="Cerrar aviso"
-                    style={{background:'none', border:'none', color:e.texto, cursor:'pointer', fontSize:'.9rem', padding:'0 .2rem', lineHeight:1}}>✕</button>
+                    className="btn-texto" style={{fontSize:'.9rem'}}>✕</button>
           </div>
         ); })}
       </div>
@@ -1186,17 +1231,13 @@ ${seccionesHtml}
         <div style={{marginLeft:'auto', display:'flex', gap:'.6rem', flexWrap:'wrap', alignItems:'center'}}>
           {participanteId === miParticipanteId && (
             <button onClick={abrirEditar}
-                    style={{background:'var(--fondo)', color:'var(--texto)', border:'1.5px solid var(--borde)',
-                            padding:'.45rem .9rem', borderRadius:'8px',
-                            cursor:'pointer', fontSize:'.85rem', fontWeight:600}}>
+                    className="btn btn-sec">
               ✏ Editar perfil
             </button>
           )}
           {federacion?.draft_habilitado && (
             <button onClick={generarDraft}
-                    style={{background:'#0d6efd', color:'#fff', border:'none',
-                            padding:'.5rem 1.1rem', borderRadius:'8px',
-                            cursor:'pointer', fontSize:'.88rem', fontWeight:600}}>
+                    className="btn btn-acento">
               🎲 Generar Draft
             </button>
           )}
@@ -1207,9 +1248,7 @@ ${seccionesHtml}
           <h2 style={{margin:0}}>Plantilla de {participanteNombre || '—'}</h2>
           {isAdmin && lista.length > 0 && (
             <button onClick={() => setModalVentaTodo(true)}
-                    style={{background:'#d93025', color:'#fff', border:'none',
-                            padding:'.4rem .9rem', borderRadius:'8px',
-                            cursor:'pointer', fontSize:'.82rem', fontWeight:600}}>
+                    className="btn btn-peligro-lleno btn-sm">
               Vender toda la plantilla
             </button>
           )}
@@ -1557,9 +1596,7 @@ ${seccionesHtml}
                   </button>
                   <button disabled={enProc}
                           onClick={() => descartarPendiente(fp)}
-                          style={{padding:'.35rem .85rem', borderRadius:7,
-                                  border:'1.5px solid #dc3545', background:'var(--fondo)',
-                                  color:'#dc3545', cursor:'pointer', fontWeight:600, fontSize:'.82rem'}}>
+                          className="btn btn-peligro btn-sm">
                     Descartar (−{100 - (federacion?.pct_venta_mercado ?? 100)}%)
                   </button>
                 </div>
@@ -2483,9 +2520,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                   </button>
                   {(isAdmin || isModerador) && (
                     <button onClick={() => anularFichaje(f.id)}
-                            style={{padding:'.3rem .7rem', borderRadius:7, border:'1.5px solid #dc3545',
-                                    background:'var(--fondo-alt)', color:'#dc3545', cursor:'pointer',
-                                    fontSize:'.82rem', fontWeight:600}}>
+                            className="btn btn-peligro btn-sm">
                       Anular
                     </button>
                   )}
@@ -2651,15 +2686,11 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                               {fmt(miPuja.cantidad)}
                             </span>
                             <button onClick={() => { setModalPuja(j); setCantidadPuja(String((miPuja.cantidad || 0) / 1_000_000)); }}
-                                    style={{padding:'.2rem .5rem', fontSize:'.75rem', borderRadius:6,
-                                            border:'1.5px solid #198754', background:'var(--fondo-alt)',
-                                            color:'#198754', cursor:'pointer'}}>
+                                    className="btn btn-exito btn-sm">
                               Editar
                             </button>
                             <button onClick={() => cancelarPuja(j.id)}
-                                    style={{padding:'.2rem .5rem', fontSize:'.75rem', borderRadius:6,
-                                            border:'1.5px solid #dc3545', background:'var(--fondo-alt)',
-                                            color:'#dc3545', cursor:'pointer'}}>
+                                    className="btn btn-peligro btn-sm">
                               ✕
                             </button>
                           </>
@@ -2670,9 +2701,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                           </button>
                         )}
                         <button onClick={() => setModal(j)}
-                                style={{padding:'.3rem .6rem', fontSize:'.78rem', borderRadius:7,
-                                        border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                        color:'var(--texto)', cursor:'pointer', fontWeight:600}}>
+                                className="btn btn-sec btn-sm">
                           Fichar
                         </button>
                       </span>
@@ -2683,17 +2712,13 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                             {fmt(miPuja.cantidad)}
                           </span>
                           <button onClick={() => cancelarPuja(j.id)}
-                                  style={{padding:'.2rem .5rem', fontSize:'.75rem', borderRadius:6,
-                                          border:'1.5px solid #dc3545', background:'var(--fondo-alt)',
-                                          color:'#dc3545', cursor:'pointer'}}>
+                                  className="btn btn-peligro btn-sm">
                             ✕
                           </button>
                         </span>
                       ) : sustLesion > 0 ? (
                         <button onClick={() => setModal(j)}
-                                style={{padding:'.3rem .6rem', fontSize:'.78rem', borderRadius:7,
-                                        border:'1.5px solid #198754', background:'#d1f0e0',
-                                        color:'#155724', cursor:'pointer', fontWeight:600}}>
+                                className="btn btn-exito-lleno btn-sm">
                           Fichar (sust.)
                         </button>
                       ) : (
@@ -2705,15 +2730,11 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                           {fmt(miPuja.cantidad)}
                         </span>
                         <button onClick={() => { setModalPuja(j); setCantidadPuja(String((miPuja.cantidad || 0) / 1_000_000)); }}
-                                style={{padding:'.2rem .5rem', fontSize:'.75rem', borderRadius:6,
-                                        border:'1.5px solid #198754', background:'var(--fondo-alt)',
-                                        color:'#198754', cursor:'pointer'}}>
+                                className="btn btn-exito btn-sm">
                           Editar
                         </button>
                         <button onClick={() => cancelarPuja(j.id)}
-                                style={{padding:'.2rem .5rem', fontSize:'.75rem', borderRadius:6,
-                                        border:'1.5px solid #dc3545', background:'var(--fondo-alt)',
-                                        color:'#dc3545', cursor:'pointer'}}>
+                                className="btn btn-peligro btn-sm">
                           ✕
                         </button>
                       </span>
@@ -2882,9 +2903,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                   <>
                     <div style={{display:'flex', gap:'.5rem', marginBottom:'.75rem', flexWrap:'wrap', alignItems:'center'}}>
                       <button onClick={copiarListado}
-                              style={{marginLeft:'auto', padding:'.3rem .75rem', borderRadius:6, border:'1.5px solid var(--borde)',
-                                      background: escCopiadoMsg ? 'var(--verde)' : 'var(--fondo)', color: escCopiadoMsg ? '#fff' : 'var(--texto)',
-                                      fontSize:'.82rem', cursor:'pointer', fontWeight:600, flexShrink:0, transition:'background .2s,color .2s'}}>
+                              className={`chip${escCopiadoMsg ? ' on' : ''}`} style={{marginLeft:'auto', flexShrink:0}}>
                         {escCopiadoMsg ? 'Copiado ✓' : '📋 Copiar listado'}
                       </button>
                     </div>
@@ -4377,9 +4396,7 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
             { nombre: 'Top puntuaciones', datos: sheetTop },
           ]);
         }}
-        style={{marginLeft:'auto', padding:'.28rem .85rem', borderRadius:7, fontSize:'.82rem',
-                border:'1.5px solid #1d6f42', background:'#e8f5e9',
-                color:'#1d6f42', cursor:'pointer', fontWeight:600}}>
+        className="btn btn-exito-lleno btn-sm" style={{marginLeft:'auto'}}>
           ⬇ Excel
         </button>}
       </div>
@@ -4522,20 +4539,12 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
             <div className="card" style={{paddingBottom:'.6rem'}}>
               <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap', alignItems:'center'}}>
                 <button onClick={() => setJornadaAcum(null)}
-                        style={{padding:'.22rem .6rem', borderRadius:6, fontSize:'.75rem', cursor:'pointer',
-                                border:'1.5px solid ' + (jornadaAcum===null ? 'var(--verde)' : 'var(--borde)'),
-                                background: jornadaAcum===null ? 'var(--verde)' : 'var(--fondo)',
-                                color:      jornadaAcum===null ? '#fff'         : 'var(--texto)',
-                                fontWeight: jornadaAcum===null ? 700            : 400}}>
+                        className={`chip chip-xs${jornadaAcum===null ? ' on' : ''}`}>
                   Total
                 </button>
                 {jornadasConDatos.map(j => (
                   <button key={j} onClick={() => setJornadaAcum(j)}
-                          style={{padding:'.22rem .5rem', borderRadius:6, fontSize:'.75rem', cursor:'pointer',
-                                  border:'1.5px solid ' + (jornadaAcum===j ? 'var(--verde)' : 'var(--borde)'),
-                                  background: jornadaAcum===j ? 'var(--verde)' : 'var(--fondo)',
-                                  color:      jornadaAcum===j ? '#fff'         : 'var(--texto)',
-                                  fontWeight: jornadaAcum===j ? 700            : 400}}>
+                          className={`chip chip-xs${jornadaAcum===j ? ' on' : ''}`}>
                     J{j}
                   </button>
                 ))}
@@ -4679,9 +4688,7 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
                 <h2 style={{margin:0}}>Predicción de la clasificación final</h2>
                 {puedeCalcular && (
                   <button onClick={recalcularPrediccion} disabled={calculandoPred || clas.length === 0}
-                          style={{marginLeft:'auto', background:'var(--verde)', color:'#fff', border:'none',
-                                  padding:'.45rem 1rem', borderRadius:9, fontSize:'.85rem', fontWeight:700,
-                                  cursor: calculandoPred ? 'wait' : 'pointer', opacity: calculandoPred ? .7 : 1}}>
+                          className="btn btn-pri" style={{marginLeft:'auto', opacity: calculandoPred ? .7 : 1}}>
                     {calculandoPred ? 'Calculando…' : '🔄 Recalcular predicción'}
                   </button>
                 )}
@@ -5461,7 +5468,7 @@ function AdminPlataforma({ actorNombre }) {
         </p>
         <div style={{display:'flex', gap:'.75rem', alignItems:'center', flexWrap:'wrap', marginTop:'.6rem'}}>
           <button onClick={cargar} disabled={cargando}
-                  style={{padding:'.3rem .7rem', borderRadius:7, border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer', fontSize:'.82rem', fontWeight:600}}>
+                  className="btn btn-sec btn-sm">
             {cargando ? 'Descargando…' : '🔄 Volver a descargar'}
           </button>
           <span style={{fontSize:'.8rem', color:'var(--texto2)'}}>{cat.length} jugadores en LaLiga Fantasy · {app.length} en la app</span>
@@ -6134,26 +6141,20 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
         <div style={{display:'flex', gap:'.28rem', flexWrap:'wrap'}}>
           {Array.from({length:38}, (_, i) => i+1).map(j => (
             <button key={j} onClick={() => { setJornada(j); setMsg(''); }}
-                    style={{padding:'.22rem .48rem', borderRadius:6, fontSize:'.75rem',
-                            border:'1.5px solid var(--borde)', cursor:'pointer',
-                            background: jornada===j?'var(--verde)':'#fff',
-                            color: jornada===j?'#fff':'var(--texto)', fontWeight: jornada===j?700:400}}>
+                    className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
               {j}
             </button>
           ))}
         </div>
         <button onClick={() => { setListado(''); generarYCopiarListado(); }}
-                style={{marginLeft:'auto', padding:'.32rem .75rem', borderRadius:7,
-                        border:'1.5px solid var(--borde)', background:'var(--fondo-alt)',
-                        cursor:'pointer', fontWeight:600, fontSize:'.83rem', whiteSpace:'nowrap'}}>
+                className="btn btn-sec btn-sm" style={{marginLeft:'auto', whiteSpace:'nowrap'}}>
           Copiar alineaciones J{jornada}
         </button>
         {listado && <span style={{fontSize:'.78rem', color:'var(--verde)', fontWeight:600}}>¡Copiado!</span>}
         {!jornadaCerrada && (
           <button onClick={importarLaLiga} disabled={importLF?.cargando || !jugadores.length}
                   title="Rellena los puntos con los de LaLiga Fantasy; revísalos y pulsa Guardar"
-                  style={{padding:'.32rem .75rem', borderRadius:7, border:'1.5px solid #3b82f6', background:'var(--fondo-alt)',
-                          color:'#1d4ed8', cursor: importLF?.cargando ? 'wait' : 'pointer', fontWeight:600, fontSize:'.83rem', whiteSpace:'nowrap'}}>
+                  className="btn btn-sec btn-sm" style={{whiteSpace:'nowrap'}}>
             {importLF?.cargando ? 'Importando…' : `⬇️ Importar puntos LaLiga Fantasy J${jornada}`}
           </button>
         )}
@@ -6221,7 +6222,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                         </td>
                         <td style={{textAlign:'center'}}>
                           <button onClick={() => setSnapshotEditDatos(prev => prev.map((x,j) => j===ri ? {...x, jugo: !x.jugo} : x))}
-                                  style={{border:'none', background:'none', cursor:'pointer', fontSize:'.9rem'}}>{d.jugo ? '✅' : '❌'}</button>
+                                  className="btn-texto" style={{fontSize:'.9rem'}}>{d.jugo ? '✅' : '❌'}</button>
                         </td>
                       </tr>
                     );
@@ -6242,7 +6243,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                         </td>
                         <td style={{textAlign:'center'}}>
                           <button onClick={() => setSnapshotEditDatos(prev => prev.map((x,j) => j===ri ? {...x, jugo: !x.jugo} : x))}
-                                  style={{border:'none', background:'none', cursor:'pointer', fontSize:'.9rem'}}>{d.jugo ? '✅' : '❌'}</button>
+                                  className="btn-texto" style={{fontSize:'.9rem'}}>{d.jugo ? '✅' : '❌'}</button>
                         </td>
                       </tr>
                     );
@@ -6264,7 +6265,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
               <div style={{display:'flex', gap:'.75rem', flexWrap:'wrap'}}>
                 <button className="btn-ok" onClick={guardarEdicion} disabled={guardandoEdit}>{guardandoEdit ? 'Guardando…' : 'Guardar cambios'}</button>
                 <button onClick={() => setSnapshotEditPid(null)}
-                        style={{padding:'.45rem 1rem', borderRadius:9, border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer'}}>
+                        className="btn btn-sec">
                   Cancelar
                 </button>
               </div>
@@ -6281,7 +6282,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                       <td style={{textAlign:'right', fontWeight:700}}>{snap ? snap.puntos_totales : <span style={{color:'var(--texto2)', fontSize:'.8rem'}}>—</span>}</td>
                       <td style={{textAlign:'right'}}>
                         {snap && <button onClick={() => iniciarEdicion(p.id)}
-                                         style={{padding:'.22rem .55rem', borderRadius:6, fontSize:'.8rem', border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer'}}>Editar</button>}
+                                         className="btn btn-sec btn-sm">Editar</button>}
                       </td>
                     </tr>
                   );
@@ -6311,11 +6312,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                         <Escudo equipo={equipoActual} size={ESCUDO_SIZE} />{equipoActual}
                         <button onClick={() => toggleAplazadoEquipo(equipoActual)}
                                 title={equipoAplazado ? 'Quitar aplazado' : 'Marcar equipo como aplazado'}
-                                style={{marginLeft:'auto', border: equipoAplazado ? '1.5px solid #ffc107' : '1.5px solid var(--borde)',
-                                        background: equipoAplazado ? '#ffc107' : 'none',
-                                        color: equipoAplazado ? '#000' : 'var(--texto2)',
-                                        cursor:'pointer', fontSize:'.8rem', fontWeight: equipoAplazado ? 700 : 400,
-                                        padding:'.18rem .55rem', borderRadius:6, opacity: equipoAplazado ? 1 : 0.5}}>
+                                className={`chip${equipoAplazado ? ' on' : ''}`} style={{marginLeft:'auto', opacity: equipoAplazado ? 1 : 0.5}}>
                           ⏸ {equipoAplazado ? 'Aplazado' : 'Aplazar'}
                         </button>
                       </h2>
@@ -6355,7 +6352,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
             {calcPartidos.fallos.map((t, i) => <div key={`f${i}`} style={{color:'#dc3545', marginTop:'.25rem'}}>Error: {t}</div>)}
           </div>
           <button onClick={() => setCalcPartidos(null)} aria-label="Cerrar" title="Cerrar"
-                  style={{background:'none', border:'none', cursor:'pointer', color:'var(--texto2)', fontSize:'1rem'}}>✕</button>
+                  className="btn-texto" style={{fontSize:'1rem'}}>✕</button>
         </div>
       )}
       {copiaDirecto?.texto && (
@@ -6364,7 +6361,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
             <strong style={{flex:1}}>📋 {copiaDirecto.estado === 'manual' ? `El navegador no ha dejado copiar la J${copiaDirecto.jornada}. Pulsa Copiar o selecciona el texto.` : copiaDirecto.texto}</strong>
             {copiaDirecto.estado === 'manual' && <button className="btn-ok" onClick={() => ponerEnPortapapeles(copiaDirecto.jornada, copiaDirecto.texto)}>Copiar</button>}
             <button onClick={() => setCopiaDirecto(null)} aria-label="Cerrar" title="Cerrar"
-                    style={{background:'none', border:'none', cursor:'pointer', color:'var(--texto2)', fontSize:'1rem'}}>✕</button>
+                    className="btn-texto" style={{fontSize:'1rem'}}>✕</button>
           </div>
           {copiaDirecto.estado === 'manual' && (
             <textarea readOnly value={copiaDirecto.texto} onFocus={e => e.target.select()} rows={12}
@@ -6376,29 +6373,23 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
         {msg && <span style={{color:'var(--verde)', fontWeight:600}}>{msg}</span>}
         <button onClick={() => actualizarEstadisticas(true)} disabled={recalculandoEst}
                 title="Recalcula los jugadores destacados (Equipos y Estadísticas) con todas las jornadas cerradas"
-                style={{background:'var(--gris)', color:'var(--texto)', border:'1.5px solid var(--borde)',
-                        padding:'.55rem 1rem', borderRadius:9, fontSize:'.9rem', fontWeight:600,
-                        cursor: recalculandoEst ? 'wait' : 'pointer', opacity: recalculandoEst ? .7 : 1}}>
+                className="btn btn-sec" style={{opacity: recalculandoEst ? .7 : 1}}>
           {recalculandoEst ? 'Recalculando…' : '📊 Recalcular estadísticas'}
         </button>
         <button onClick={calcularPartidosJornada} disabled={calcPartidos?.trabajando || guardando || cerrando}
                 title={`Calcula los partidos de la Liga FILFA${isModerador ? '' : ' y de los torneos'} que se juegan con esta jornada, con los puntos ya guardados, y copia los resultados para WhatsApp`}
-                style={{background:'none', color:'#3b82f6', border:'1.5px solid #3b82f6', padding:'.55rem 1.1rem', borderRadius:9,
-                        fontSize:'.9rem', fontWeight:700, cursor: calcPartidos?.trabajando ? 'wait' : 'pointer',
-                        opacity: calcPartidos?.trabajando || guardando || cerrando ? .7 : 1}}>
+                className="btn btn-sec" style={{opacity: calcPartidos?.trabajando || guardando || cerrando ? .7 : 1}}>
           {calcPartidos?.trabajando ? `Calculando J${calcPartidos.jornada}…` : `⚡ Calcular partidos J${jornada}`}
         </button>
         <button onClick={copiarEnDirecto} disabled={copiaDirecto?.estado === 'leyendo' || guardando}
                 title="Copia todos los partidos de la jornada (Liga FILFA y torneos) con el resultado según los puntos ya guardados. No guarda ni publica nada"
-                style={{background:'none', color:'#0b7a55', border:'1.5px solid #25d366', padding:'.55rem 1.1rem', borderRadius:9,
-                        fontSize:'.9rem', fontWeight:700, cursor: copiaDirecto?.estado === 'leyendo' ? 'wait' : 'pointer',
-                        opacity: copiaDirecto?.estado === 'leyendo' || guardando ? .7 : 1}}>
+                className="btn btn-exito" style={{opacity: copiaDirecto?.estado === 'leyendo' || guardando ? .7 : 1}}>
           {copiaDirecto?.estado === 'leyendo' ? `Leyendo J${copiaDirecto.jornada}…`
             : copiaDirecto?.estado === 'copiado' ? `¡Copiada la J${copiaDirecto.jornada}!` : `📋 Copiar en directo J${jornada}`}
         </button>
         {jornadaCerrada ? (
           <button onClick={reabrirJornada}
-                  style={{background:'#6c757d', color:'#fff', border:'none', padding:'.55rem 1.5rem', borderRadius:9, fontSize:'1rem', fontWeight:700, cursor:'pointer'}}>
+                  className="btn btn-sec">
             Re-abrir J{jornada}
           </button>
         ) : (
@@ -6407,15 +6398,11 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                 que es la acción principal y habitual, a la derecha. */}
             <button onClick={cerrarJornada} disabled={cerrando}
                     title="Congela las alineaciones de la jornada con los puntos ya guardados"
-                    style={{background:'none', color:'#198754', border:'1.5px solid #198754', padding:'.55rem 1.1rem', borderRadius:9,
-                            fontSize:'.9rem', fontWeight:700, marginRight:'.75rem',
-                            cursor: cerrando?'wait':'pointer', opacity: cerrando?.7:1}}>
+                    className="btn btn-exito" style={{marginRight:'.75rem', opacity: cerrando?.7:1}}>
               {cerrando ? 'Cerrando…' : `🔒 Cerrar y archivar J${jornada}`}
             </button>
             <button onClick={guardar} disabled={guardando}
-                    style={{background:'var(--verde)', color:'#fff', border:'none',
-                            padding:'.55rem 1.5rem', borderRadius:9, fontSize:'1rem',
-                            fontWeight:700, cursor: guardando?'wait':'pointer', opacity: guardando?.7:1}}>
+                    className="btn btn-pri" style={{opacity: guardando?.7:1}}>
               {guardando ? 'Guardando…' : `💾 Guardar puntos J${jornada}`}
             </button>
           </>
@@ -6692,9 +6679,7 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
             )}
             {(isAdmin || isModerador || equipoId === miParticipanteId) && (
               <button onClick={abrirEditar}
-                      style={{marginLeft:'auto', padding:'.4rem .9rem', fontSize:'.82rem',
-                              borderRadius:8, border:'1.5px solid var(--borde)',
-                              background:'var(--gris)', cursor:'pointer', fontWeight:600}}>
+                      className="btn btn-sec btn-sm" style={{marginLeft:'auto'}}>
                 Editar perfil
               </button>
             )}
@@ -7214,19 +7199,13 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
         <div style={{display:'flex', gap:'.5rem', flexWrap:'wrap',
                      marginBottom:'1rem', alignItems:'center'}}>
           <button onClick={() => setEditando(e => !e)}
-                  style={{padding:'.38rem .9rem', borderRadius:8, fontWeight:600,
-                          fontSize:'.85rem', cursor:'pointer',
-                          background: editando ? 'var(--verde)' : '#fff',
-                          color: editando ? '#fff' : 'var(--texto)',
-                          border:'1.5px solid ' + (editando ? 'var(--verde)' : 'var(--borde)')}}>
+                  className={`chip${editando ? ' on' : ''}`}>
             {editando ? '✓ Modo edición' : '✏ Editar contenido'}
           </button>
           {editando && ['texto','enlace','imagen'].map(t => (
             <button key={t}
                     onClick={() => setFormModal({tipo:t, titulo:'', contenido:'', url:''})}
-                    style={{padding:'.38rem .9rem', borderRadius:8, fontSize:'.85rem',
-                            border:'1.5px solid var(--borde)', background:'var(--fondo-alt)',
-                            cursor:'pointer'}}>
+                    className="btn btn-sec">
               + {t.charAt(0).toUpperCase() + t.slice(1)}
             </button>
           ))}
@@ -7554,20 +7533,12 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
           <h2 style={{margin:'0 0 .65rem'}}>Publicar mensaje</h2>
           <div style={{display:'flex', gap:'.5rem', marginBottom:'.65rem'}}>
             <button onClick={() => setTipoMsg('federacion')}
-                    style={{padding:'.28rem .8rem', borderRadius:7, fontSize:'.82rem', fontWeight:600,
-                            cursor:'pointer',
-                            background: tipoMsg === 'federacion' ? 'var(--verde)' : 'transparent',
-                            color: tipoMsg === 'federacion' ? '#fff' : 'var(--texto2)',
-                            border: '1.5px solid ' + (tipoMsg === 'federacion' ? 'var(--verde)' : 'var(--borde)')}}>
+                    className={`chip${tipoMsg === 'federacion' ? ' on' : ''}`}>
               📣 Como federación
             </button>
             {miNombre && (
               <button onClick={() => setTipoMsg('club')}
-                      style={{padding:'.28rem .8rem', borderRadius:7, fontSize:'.82rem', fontWeight:600,
-                              cursor:'pointer',
-                              background: tipoMsg === 'club' ? '#0d6efd' : 'transparent',
-                              color: tipoMsg === 'club' ? '#fff' : 'var(--texto2)',
-                              border: '1.5px solid ' + (tipoMsg === 'club' ? '#0d6efd' : 'var(--borde)')}}>
+                      className={`chip${tipoMsg === 'club' ? ' on' : ''}`}>
                 🏟️ Como {miNombre}
               </button>
             )}
@@ -7586,10 +7557,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
           </div>
           <div style={{display:'flex', alignItems:'center', gap:'1rem', marginTop:'.6rem'}}>
             <button onClick={enviar} disabled={enviando || !texto.trim()}
-                    style={{background:'var(--verde)', color:'#fff', border:'none',
-                            padding:'.48rem 1.3rem', borderRadius:8, fontWeight:700,
-                            fontSize:'.9rem', cursor: enviando||!texto.trim() ? 'default':'pointer',
-                            opacity: enviando||!texto.trim() ? .5 : 1}}>
+                    className="btn btn-pri" style={{opacity: enviando||!texto.trim() ? .5 : 1}}>
               {enviando ? 'Publicando…' : 'Publicar'}
             </button>
             {msgOk && <span style={{color:'var(--verde)', fontWeight:600, fontSize:'.88rem'}}>{msgOk}</span>}
@@ -7620,20 +7588,12 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                   <div style={{display:'flex', gap:'.5rem'}}>
                     <button onClick={() => aprobar(p.id)}
                             disabled={aprobando === p.id}
-                            style={{padding:'.28rem .8rem', borderRadius:6,
-                                    border:'none', background:'var(--verde)',
-                                    color:'#fff', fontWeight:700, cursor:'pointer',
-                                    fontSize:'.8rem',
-                                    opacity: aprobando === p.id ? .6 : 1}}>
+                            className="btn btn-pri btn-sm" style={{opacity: aprobando === p.id ? .6 : 1}}>
                       Aprobar
                     </button>
                     <button onClick={() => rechazar(p.id)}
                             disabled={aprobando === p.id}
-                            style={{padding:'.28rem .8rem', borderRadius:6,
-                                    border:'1.5px solid #dc3545', background:'none',
-                                    color:'#dc3545', fontWeight:700, cursor:'pointer',
-                                    fontSize:'.8rem',
-                                    opacity: aprobando === p.id ? .6 : 1}}>
+                            className="btn btn-peligro btn-sm" style={{opacity: aprobando === p.id ? .6 : 1}}>
                       Rechazar
                     </button>
                   </div>
@@ -7649,8 +7609,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
         <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'1rem'}}>
           <h2 style={{margin:0}}>Tablón de anuncios</h2>
           <button onClick={() => { setPagina(0); setAnuncios(null); }}
-                  style={{padding:'.3rem .8rem', borderRadius:6, border:'1.5px solid var(--borde)',
-                          background:'var(--fondo-alt)', cursor:'pointer', fontSize:'.85rem'}}>
+                  className="btn btn-sec">
             Actualizar
           </button>
         </div>
@@ -7707,8 +7666,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                         {isAdmin && (
                           <button onClick={() => borrarAnuncio(a.id)}
                                   title="Eliminar mensaje"
-                                  style={{background:'none', border:'none', cursor:'pointer',
-                                          color:'#aaa', fontSize:'.8rem', padding:0, lineHeight:1}}
+                                  className="btn-texto" style={{color:'#aaa', fontSize:'.8rem'}}
                                   onMouseEnter={e => e.currentTarget.style.color='#dc3545'}
                                   onMouseLeave={e => e.currentTarget.style.color='#aaa'}>
                             ✕
@@ -7724,19 +7682,13 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                         const mia = misReacciones.some(r => r.participante_id === miParticipanteId && r.emoji === emoji);
                         return (
                           <button key={emoji} onClick={() => toggleReaccion(a.id, emoji)} disabled={!miParticipanteId}
-                                  style={{padding:'.08rem .4rem', borderRadius:12, fontSize:'.8rem',
-                                          cursor: miParticipanteId ? 'pointer' : 'default',
-                                          border:'1.5px solid ' + (mia ? 'var(--verde)' : 'var(--borde)'),
-                                          background: mia ? 'rgba(63,128,41,.14)' : 'var(--fondo)',
-                                          color:'var(--texto)'}}>
+                                  className={`chip${mia ? ' on' : ''}`}>
                             {emoji}{cnt > 0 ? ' ' + cnt : ''}
                           </button>
                         );
                       })}
                       <button onClick={() => toggleComentarios(a.id)}
-                              style={{marginLeft:'.2rem', padding:'.08rem .55rem', borderRadius:12, fontSize:'.78rem',
-                                      cursor:'pointer', border:'1.5px solid var(--borde)',
-                                      background:'var(--fondo)', color:'var(--texto2)', fontWeight:600}}>
+                              className="btn btn-sec btn-sm" style={{marginLeft:'.2rem'}}>
                         💬 {misComentarios.length > 0 ? misComentarios.length + ' · ' : ''}{abiertos ? 'Ocultar' : 'Comentar'}
                       </button>
                     </div>
@@ -7755,8 +7707,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                                 </div>
                                 {(isAdmin || isModerador || c.participante_id === miParticipanteId) && (
                                   <button onClick={() => borrarRespuesta(a.id, c.id)} title="Eliminar comentario"
-                                          style={{background:'none', border:'none', cursor:'pointer',
-                                                  color:'#aaa', fontSize:'.75rem', flexShrink:0}}
+                                          className="btn-texto" style={{flexShrink:0, color:'#aaa', fontSize:'.75rem'}}
                                           onMouseEnter={e => e.currentTarget.style.color='#dc3545'}
                                           onMouseLeave={e => e.currentTarget.style.color='#aaa'}>
                                     ✕
@@ -7787,9 +7738,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                 })}
               </div>
               <button onClick={() => setPagina(p => p + 1)}
-                      style={{marginTop:'.9rem', width:'100%', padding:'.5rem',
-                              borderRadius:8, border:'1.5px solid var(--borde)',
-                              background:'var(--fondo-alt)', cursor:'pointer', fontSize:'.85rem'}}>
+                      className="btn btn-sec" style={{marginTop:'.9rem', width:'100%'}}>
                 Cargar más
               </button>
             </>
@@ -7821,11 +7770,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                        marginTop:'.6rem', flexWrap:'wrap'}}>
             <button onClick={enviarMensaje}
                     disabled={enviandoUsuario || !textoUsuario.trim()}
-                    style={{background:'var(--verde)', color:'#fff', border:'none',
-                            padding:'.48rem 1.3rem', borderRadius:8, fontWeight:700,
-                            fontSize:'.9rem',
-                            cursor: enviandoUsuario || !textoUsuario.trim() ? 'default' : 'pointer',
-                            opacity: enviandoUsuario || !textoUsuario.trim() ? .5 : 1}}>
+                    className="btn btn-pri" style={{opacity: enviandoUsuario || !textoUsuario.trim() ? .5 : 1}}>
               {enviandoUsuario ? 'Enviando…' : 'Enviar'}
             </button>
             {msgUsuario && (
@@ -7898,9 +7843,7 @@ function Login({ onLogin }) {
         {info && <div className="login-error" style={{background:'#e6f4ea', color:'#1a7f37'}}>{info}</div>}
 
         <button type="button" onClick={conGoogle}
-                style={{width:'100%', padding:'.65rem', marginBottom:'1.1rem',
-                        background:'var(--fondo-alt)', color:'var(--texto)', fontWeight:600,
-                        border:'1.5px solid var(--borde)', borderRadius:10, cursor:'pointer'}}>
+                className="btn btn-sec" style={{width:'100%', marginBottom:'1.1rem'}}>
           Continuar con Google
         </button>
 
@@ -7932,8 +7875,7 @@ function Login({ onLogin }) {
 
         <button type="button"
                 onClick={() => { setModo(modo === 'entrar' ? 'crear' : 'entrar'); setError(''); setInfo(''); }}
-                style={{marginTop:'.9rem', width:'100%', background:'none', border:'none',
-                        color:'var(--verde)', fontSize:'.85rem', cursor:'pointer', fontWeight:600}}>
+                className="btn-texto" style={{marginTop:'.9rem', width:'100%', fontSize:'.85rem'}}>
           {modo === 'entrar' ? '¿No tienes cuenta? Crea una' : '¿Ya tienes cuenta? Inicia sesión'}
         </button>
       </div>
@@ -8078,8 +8020,7 @@ function FederacionOnboarding({ user, onDone, onLogout }) {
           )}
 
           <button type="button" onClick={onLogout}
-                  style={{marginTop:'.9rem', width:'100%', background:'none', border:'none',
-                          color:'var(--texto2)', fontSize:'.85rem', cursor:'pointer'}}>
+                  className="btn-texto" style={{marginTop:'.9rem', width:'100%', fontSize:'.85rem'}}>
             Salir
           </button>
         </div>
@@ -8107,8 +8048,7 @@ function FederacionOnboarding({ user, onDone, onLogout }) {
                 {codigoGenerado}
               </span>
               <button onClick={copiarCodigo}
-                      style={{padding:'.3rem .7rem', borderRadius:6, border:'1.5px solid var(--verde)',
-                              background:'var(--fondo-alt)', color:'var(--verde)', cursor:'pointer', fontSize:'.82rem', fontWeight:600}}>
+                      className="btn btn-sec btn-sm">
                 Copiar
               </button>
             </div>
@@ -8974,15 +8914,13 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
                     </div>
                     {!bloqueado && sinOrden.length > 0 && (
                       <button onClick={() => setOrdenPen(o => { const n = { ...o }; sinOrden.forEach((j, i) => { n[j.id] = conOrden.length + i + 1; }); return n; })}
-                              style={{marginLeft:'auto', padding:'.15rem .5rem', fontSize:'.72rem', borderRadius:6,
-                                      border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer'}}>
+                              className="btn btn-sec btn-xs" style={{marginLeft:'auto'}}>
                         Completar con el resto
                       </button>
                     )}
                     {!bloqueado && nPen > 0 && (
                       <button onClick={() => setOrdenPen({})}
-                              style={{marginLeft: sinOrden.length > 0 ? 0 : 'auto', padding:'.15rem .5rem', fontSize:'.72rem', borderRadius:6,
-                                      border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer'}}>
+                              className="btn btn-sec btn-xs" style={{marginLeft: sinOrden.length > 0 ? 0 : 'auto'}}>
                         Vaciar
                       </button>
                     )}
@@ -9016,9 +8954,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
                     <div style={{display:'flex', flexWrap:'wrap', gap:'.3rem'}}>
                       {sinOrden.map(j => (
                         <button key={j.id} onClick={() => togglePenalti(j.id)} title="Añadir como siguiente lanzador"
-                                style={{display:'inline-flex', alignItems:'center', gap:'.3rem', fontSize:'.78rem',
-                                        padding:'.2rem .5rem', borderRadius:6, border:'1.5px dashed var(--borde)',
-                                        background:'var(--fondo)', cursor:'pointer', color:'var(--texto)'}}>
+                                className="btn btn-sec btn-sm" style={{display:'inline-flex', alignItems:'center', gap:'.3rem'}}>
                           <span className={`badge ${posicionUsada[j.id] ?? j.posicion}`} style={{fontSize:'.62rem'}}>{posicionUsada[j.id] ?? j.posicion}</span>
                           {nombreJugador(j.nombre, j.posicion, j.equipo)}
                         </button>
@@ -9124,9 +9060,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
                 )}
                 {!bloqueado && (
                   <button onClick={alineacionAleatoria} disabled={guardando}
-                          style={{padding:'.55rem 1.1rem', borderRadius:8, border:'1.5px solid var(--borde)',
-                                  background:'var(--fondo-alt)', color:'var(--texto)', fontWeight:600,
-                                  fontSize:'.9rem', cursor:'pointer'}}>
+                          className="btn btn-sec">
                     🎲 Alinear aleatoriamente
                   </button>
                 )}
@@ -9340,8 +9274,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
                    marginBottom:'1rem', flexWrap:'wrap', gap:'.5rem'}}>
         <h2 style={{margin:0}}>Fichajes pendientes de plaza ({pendientes.length})</h2>
         <button onClick={cargar}
-                style={{padding:'.3rem .8rem', borderRadius:6, border:'1.5px solid var(--borde)',
-                        background:'var(--fondo)', cursor:'pointer', fontSize:'.85rem'}}>
+                className="btn btn-sec">
           Actualizar
         </button>
       </div>
@@ -9418,9 +9351,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
               </button>
               <button disabled={enProceso}
                       onClick={() => anular(pend)}
-                      style={{padding:'.3rem .7rem', borderRadius:7, border:'1.5px solid #dc3545',
-                              background:'var(--fondo)', color:'#dc3545', cursor:'pointer',
-                              fontSize:'.82rem', fontWeight:600}}>
+                      className="btn btn-peligro btn-sm">
                 {pend.traspaso_de_id ? `Descartar (${federacion?.pct_venta_mercado ?? 100}%)` : 'Anular'}
               </button>
             </div>
@@ -9542,14 +9473,11 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
       <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'1rem', flexWrap:'wrap', gap:'.5rem'}}>
         <h2 style={{margin:0}}>Pujas pendientes</h2>
         <div style={{display:'flex', gap:'.5rem'}}>
-          <button onClick={cargar} style={{padding:'.3rem .8rem', borderRadius:6,
-                  border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', cursor:'pointer', fontSize:'.85rem'}}>
+          <button onClick={cargar} className="btn btn-sec">
             Actualizar
           </button>
           <button onClick={() => { setVerHistorial(v => !v); if (!verHistorial) cargarHistorial(); }}
-                  style={{padding:'.3rem .8rem', borderRadius:6, border:'1.5px solid var(--borde)',
-                          background: verHistorial ? 'var(--verde)' : '#fff', color: verHistorial ? '#fff' : 'inherit',
-                          cursor:'pointer', fontSize:'.85rem'}}>
+                  className={`chip${verHistorial ? ' on' : ''}`}>
             {verHistorial ? 'Ocultar historial' : 'Ver historial'}
           </button>
         </div>
@@ -9628,9 +9556,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
                       {i === 0 && (
                         <button onClick={() => resolver(jugador.id, b)}
                                 disabled={resolviendo === jugador.id}
-                                style={{padding:'.25rem .6rem', fontSize:'.8rem', borderRadius:6,
-                                        border:'none', background:'#198754', color:'#fff',
-                                        cursor:'pointer', fontWeight:600}}>
+                                className="btn btn-exito-lleno btn-sm">
                           {resolviendo === jugador.id ? '…' : 'Adjudicar'}
                         </button>
                       )}
@@ -9641,8 +9567,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
             </tbody>
           </table>
           <button onClick={() => descartarPujas(jugador.id)}
-                  style={{fontSize:'.78rem', color:'#dc3545', background:'none', border:'none',
-                          cursor:'pointer', padding:0}}>
+                  className="btn-texto peligro" style={{fontSize:'.78rem'}}>
             Descartar todas las pujas de este jugador
           </button>
         </div>
@@ -10219,8 +10144,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
             {federacion?.codigo}
           </span>
           <button onClick={copiar}
-                  style={{padding:'.35rem .9rem', borderRadius:8, border:'1.5px solid var(--verde)',
-                          background:'var(--fondo-alt)', color:'var(--verde)', cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                  className="btn btn-sec">
             {copiado ? '✓ Copiado' : 'Copiar'}
           </button>
         </div>
@@ -10304,8 +10228,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
                             }
                             onParticipantesChange?.();
                           }}
-                          style={{background:'none', border:'none', color:'#dc3545',
-                                  cursor:'pointer', fontSize:'.82rem'}}>
+                          className="btn-texto peligro" style={{fontSize:'.82rem'}}>
                     Eliminar
                   </button>
                 </td>
@@ -10373,8 +10296,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
                   <td style={{fontWeight:600}}>{p?.nombre || '?'}</td>
                   <td style={{textAlign:'right'}}>
                     <button onClick={() => quitarModerador(m.id)}
-                            style={{background:'none', border:'none', color:'#dc3545',
-                                    cursor:'pointer', fontSize:'.82rem'}}>
+                            className="btn-texto peligro" style={{fontSize:'.82rem'}}>
                       Quitar
                     </button>
                   </td>
@@ -10512,11 +10434,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
       {(() => {
         const btnTab = (k, l) => (
           <button key={k} onClick={() => setTabColores(k)}
-                  style={{padding:'.22rem .75rem', borderRadius:20, fontSize:'.8rem', cursor:'pointer',
-                          fontWeight: tabColores===k ? 700 : 400,
-                          border: '1.5px solid ' + (tabColores===k ? 'var(--verde)' : 'var(--borde)'),
-                          background: tabColores===k ? 'var(--verde)' : 'var(--fondo)',
-                          color: tabColores===k ? '#fff' : 'var(--texto)'}}>
+                  className={`chip${tabColores===k ? ' on' : ''}`}>
             {l}
           </button>
         );
@@ -10568,9 +10486,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
                              border:'1.5px solid var(--borde)', cursor:'pointer'}} />
               {r.bg
                 ? <button onClick={() => updateRegla(tabColores, idx, 'bg', '')}
-                          style={{padding:'.12rem .4rem', fontSize:'.72rem', borderRadius:5,
-                                  border:'1px solid var(--borde)', background:'none',
-                                  cursor:'pointer', color:'var(--texto2)'}}>× quitar</button>
+                          className="btn btn-sec btn-xs">× quitar</button>
                 : <span style={{fontSize:'.72rem', color:'var(--texto2)', fontStyle:'italic'}}>sin fondo</span>
               }
             </div>
@@ -10585,9 +10501,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
                              border:'1.5px solid var(--borde)', cursor:'pointer'}} />
               {r.text
                 ? <button onClick={() => updateRegla(tabColores, idx, 'text', '')}
-                          style={{padding:'.12rem .4rem', fontSize:'.72rem', borderRadius:5,
-                                  border:'1px solid var(--borde)', background:'none',
-                                  cursor:'pointer', color:'var(--texto2)'}}>× quitar</button>
+                          className="btn btn-sec btn-xs">× quitar</button>
                 : <span style={{fontSize:'.72rem', color:'var(--texto2)', fontStyle:'italic'}}>sin color</span>
               }
             </div>
@@ -10605,9 +10519,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
           )}
 
           <button onClick={() => delRegla(tabColores, idx)}
-                  style={{marginLeft:'auto', padding:'.28rem .55rem', borderRadius:5,
-                          border:'1.5px solid #dc3545', background:'none',
-                          color:'#dc3545', cursor:'pointer', fontWeight:700, alignSelf:'center'}}>
+                  className="btn btn-peligro" style={{marginLeft:'auto', alignSelf:'center'}}>
             ×
           </button>
         </div>
@@ -10615,9 +10527,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
 
       <div style={{display:'flex', gap:'.5rem', alignItems:'center', marginTop:'.75rem', flexWrap:'wrap'}}>
         <button onClick={() => addRegla(tabColores)}
-                style={{padding:'.32rem .85rem', borderRadius:7, fontSize:'.82rem',
-                        border:'1.5px solid var(--verde)', background:'none',
-                        color:'var(--verde)', cursor:'pointer', fontWeight:600}}>
+                className="btn btn-sec btn-sm">
           + Añadir puesto
         </button>
         <button onClick={guardarColores} className="btn-ok">Guardar colores</button>
@@ -10645,10 +10555,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
           </div>
         </div>
         <button onClick={abrirReinicio}
-                style={{padding:'.45rem 1.1rem', borderRadius:8,
-                        border:'2px solid #dc3545', background:'none',
-                        color:'#dc3545', fontWeight:700, cursor:'pointer',
-                        fontSize:'.88rem', whiteSpace:'nowrap'}}>
+                className="btn btn-peligro" style={{whiteSpace:'nowrap'}}>
           Reiniciar temporada
         </button>
       </div>
@@ -10706,9 +10613,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
           <div style={{display:'flex', gap:'.75rem', justifyContent:'flex-end'}}>
             <button
               onClick={() => { setResetModal(false); setResetConfirmNombre(''); }}
-              style={{padding:'.45rem 1rem', borderRadius:8,
-                      border:'1.5px solid var(--borde)', background:'none',
-                      cursor:'pointer', fontWeight:600, fontSize:'.88rem'}}>
+              className="btn btn-sec">
               Cancelar
             </button>
             <button
@@ -10961,8 +10866,7 @@ function AdminEquipos({ participantes, federacion, onParticipantesChange, actorN
                 </button>
               </div>
               <button onClick={() => setLiberarModal(null)}
-                      style={{fontSize:'.85rem', color:'var(--texto2)', background:'none',
-                              border:'none', cursor:'pointer', padding:0}}>
+                      className="btn-texto" style={{fontSize:'.85rem'}}>
                 Cancelar
               </button>
             </div>
@@ -10991,7 +10895,7 @@ function AdminEquipos({ participantes, federacion, onParticipantesChange, actorN
                         </td>
                         <td>
                           <button onClick={() => liberarJugador(r.id, r.jugadores?.posicion === 'POR' ? r.jugadores?.equipo : r.jugadores?.nombre)}
-                                  style={{padding:'.25rem .6rem', borderRadius:6, border:'1.5px solid #dc3545', background:'var(--fondo-alt)', color:'#dc3545', cursor:'pointer', fontSize:'.8rem'}}>
+                                  className="btn btn-peligro btn-sm">
                             Liberar
                           </button>
                         </td>
@@ -11034,7 +10938,7 @@ function AdminEquipos({ participantes, federacion, onParticipantesChange, actorN
                       <td style={{textAlign:'right', fontWeight:600}}>{r.puntos_jornada}</td>
                       <td>
                         <button onClick={() => borrarPts(r.jornada)}
-                                style={{padding:'.2rem .5rem', borderRadius:6, border:'1.5px solid #dc3545', background:'var(--fondo-alt)', color:'#dc3545', cursor:'pointer', fontSize:'.8rem'}}>
+                                className="btn btn-peligro btn-sm">
                           Borrar
                         </button>
                       </td>
@@ -11290,14 +11194,11 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
         {esRecibida && o.estado === 'pendiente' && (
           <div style={{display:'flex', gap:'.6rem', flexWrap:'wrap'}}>
             <button onClick={() => aceptar(o)} disabled={procesando === o.id}
-                    style={{background:'#198754', color:'#fff', border:'none', padding:'.35rem .9rem',
-                            borderRadius:7, cursor:'pointer', fontWeight:600, fontSize:'.85rem',
-                            opacity: procesando===o.id?.5:1}}>
+                    className="btn btn-exito-lleno" style={{opacity: procesando===o.id?.5:1}}>
               {procesando === o.id ? '…' : 'Aceptar'}
             </button>
             <button onClick={() => { setRechazModal(o); setMsgRechazo(''); }}
-                    style={{background:'#dc3545', color:'#fff', border:'none', padding:'.35rem .9rem',
-                            borderRadius:7, cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                    className="btn btn-peligro-lleno">
               Rechazar
             </button>
           </div>
@@ -11305,13 +11206,11 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
         {!esRecibida && o.estado === 'pendiente' && (
           <div style={{display:'flex', gap:'.6rem', flexWrap:'wrap'}}>
             <button onClick={() => { setEditModal(o); setEditCant(String(o.cantidad)); setMsg(''); }}
-                    style={{background:'#0d6efd', color:'#fff', border:'none', padding:'.35rem .9rem',
-                            borderRadius:7, cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                    className="btn btn-acento">
               Editar importe
             </button>
             <button onClick={() => retirar(o.id)} disabled={procesando === o.id}
-                    style={{background:'#6c757d', color:'#fff', border:'none', padding:'.35rem .9rem',
-                            borderRadius:7, cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                    className="btn btn-sec">
               Retirar
             </button>
           </div>
@@ -11412,15 +11311,11 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
                       </div>
                       <div style={{display:'flex', gap:'.6rem', flexWrap:'wrap'}}>
                         <button onClick={() => { setEditPuja(p); setEditPujaCant(String(p.cantidad)); setMsg(''); }}
-                                style={{background:'#0d6efd', color:'#fff', border:'none',
-                                        padding:'.35rem .9rem', borderRadius:7,
-                                        cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                                className="btn btn-acento">
                           Editar puja
                         </button>
                         <button onClick={() => cancelarPuja(p.id)}
-                                style={{background:'#6c757d', color:'#fff', border:'none',
-                                        padding:'.35rem .9rem', borderRadius:7,
-                                        cursor:'pointer', fontWeight:600, fontSize:'.85rem'}}>
+                                className="btn btn-sec">
                           Retirar puja
                         </button>
                       </div>
@@ -11458,9 +11353,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
             <div style={{display:'flex', gap:'.75rem', marginTop:'.75rem'}}>
               <button className="btn-cancel" onClick={() => setEditPuja(null)}>Cancelar</button>
               <button onClick={guardarEditPuja}
-                      style={{background:'#0d6efd', color:'#fff', border:'none',
-                              padding:'.45rem 1.1rem', borderRadius:8,
-                              cursor:'pointer', fontWeight:700, fontSize:'.9rem'}}>
+                      className="btn btn-acento">
                 Guardar
               </button>
             </div>
@@ -11487,8 +11380,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
             <div style={{display:'flex', gap:'.75rem', marginTop:'.75rem'}}>
               <button className="btn-cancel" onClick={() => setRechazModal(null)}>Cancelar</button>
               <button onClick={rechazar} disabled={procesando === rechazModal?.id}
-                      style={{background:'#dc3545', color:'#fff', border:'none', padding:'.45rem 1.1rem',
-                              borderRadius:8, cursor:'pointer', fontWeight:700, fontSize:'.9rem'}}>
+                      className="btn btn-peligro-lleno">
                 {procesando === rechazModal?.id ? 'Enviando…' : 'Rechazar oferta'}
               </button>
             </div>
@@ -11519,8 +11411,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
             <div style={{display:'flex', gap:'.75rem', marginTop:'.75rem'}}>
               <button className="btn-cancel" onClick={() => setEditModal(null)}>Cancelar</button>
               <button onClick={editar} disabled={procesando === editModal?.id}
-                      style={{background:'#0d6efd', color:'#fff', border:'none', padding:'.45rem 1.1rem',
-                              borderRadius:8, cursor:'pointer', fontWeight:700, fontSize:'.9rem'}}>
+                      className="btn btn-acento">
                 {procesando === editModal?.id ? 'Guardando…' : 'Guardar cambios'}
               </button>
             </div>
@@ -11889,10 +11780,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
             ))}
           </div>
           <button onClick={() => setVerBaja(v => !v)}
-                  style={{ padding:'.3rem .65rem', borderRadius:7, fontSize:'.8rem', fontWeight:600,
-                           border:'1.5px solid var(--borde)', cursor:'pointer',
-                           background: verBaja ? '#6c757d' : 'var(--fondo)',
-                           color: verBaja ? '#fff' : 'var(--texto2)' }}>
+                  className={`chip${verBaja ? ' on' : ''}`}>
             {verBaja ? '👁 Ocultando bajas' : '👁 Ver bajas'}
           </button>
         </div>
@@ -11984,22 +11872,16 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
                         {esAdminPlataforma && <div style={{ display:'flex', gap:'.35rem', justifyContent:'flex-end' }}>
                           {j.baja
                             ? <button onClick={() => reactivar(j)}
-                                      style={{ background:'var(--verde)', color:'#fff', border:'none',
-                                               padding:'.28rem .7rem', borderRadius:7, cursor:'pointer',
-                                               fontSize:'.8rem', fontWeight:600 }}>
+                                      className="btn btn-pri btn-sm">
                                 Reactivar
                               </button>
                             : <button onClick={() => darDeBaja(j)} disabled={borrando === j.id}
-                                      style={{ background:'#6c757d', color:'#fff', border:'none',
-                                               padding:'.28rem .7rem', borderRadius:7, cursor:'pointer',
-                                               fontSize:'.8rem', fontWeight:600, opacity: borrando===j.id?.5:1 }}>
+                                      className="btn btn-sec btn-sm" style={{opacity: borrando===j.id?.5:1}}>
                                 {borrando === j.id ? '…' : 'Dar de baja'}
                               </button>
                           }
                           <button onClick={() => borrar(j)} disabled={borrando === j.id}
-                                  style={{ background:'#dc3545', color:'#fff', border:'none',
-                                           padding:'.28rem .7rem', borderRadius:7, cursor:'pointer',
-                                           fontSize:'.8rem', fontWeight:600, opacity: borrando===j.id?.5:1 }}>
+                                  className="btn btn-peligro-lleno btn-sm" style={{opacity: borrando===j.id?.5:1}}>
                             {borrando === j.id ? '…' : 'Eliminar'}
                           </button>
                         </div>}
@@ -12136,8 +12018,7 @@ function Cesiones({ federacion, miParticipanteId, miNombre }) {
                         <td style={{textAlign:'right'}}>
                           {c.estado === 'pendiente' && (
                             <button onClick={() => cancelar(c.id)}
-                                    style={{padding:'.2rem .5rem', fontSize:'.75rem', border:'1.5px solid #dc3545',
-                                            borderRadius:6, color:'#dc3545', background:'transparent', cursor:'pointer'}}>
+                                    className="btn btn-peligro btn-sm">
                               Cancelar
                             </button>
                           )}
@@ -12196,7 +12077,7 @@ function Cesiones({ federacion, miParticipanteId, miNombre }) {
                       {enviando ? 'Enviando…' : 'Solicitar cesión'}
                     </button>
                     <button onClick={() => setFormAbierto(false)}
-                            style={{padding:'.4rem .9rem', border:'1.5px solid var(--borde)', borderRadius:6, cursor:'pointer', background:'transparent'}}>
+                            className="btn btn-sec">
                       Cancelar
                     </button>
                     {msg && <span style={{fontSize:'.85rem', color: msg.startsWith('Error') ? '#dc3545' : '#198754'}}>{msg}</span>}
@@ -12266,14 +12147,11 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
       <div style={{display:'flex', gap:'.5rem', marginBottom:'1rem', flexWrap:'wrap', alignItems:'center'}}>
         {['pendiente','aprobada','rechazada','todas'].map(f => (
           <button key={f} onClick={() => setFiltro(f)}
-                  style={{padding:'.3rem .75rem', borderRadius:6, fontSize:'.82rem',
-                          border:`1.5px solid ${filtro===f ? 'var(--verde)' : 'var(--borde)'}`,
-                          background: filtro===f ? 'var(--verde)' : 'transparent',
-                          color: filtro===f ? '#fff' : 'var(--texto)', cursor:'pointer', fontWeight: filtro===f ? 700 : 400}}>
+                  className={`chip${filtro===f ? ' on' : ''}`}>
             {f.charAt(0).toUpperCase() + f.slice(1)}{f !== 'todas' && ` (${cesiones.filter(c => c.estado === f).length})`}
           </button>
         ))}
-        <button onClick={cargar} style={{marginLeft:'auto', padding:'.3rem .75rem', border:'1.5px solid var(--borde)', borderRadius:6, cursor:'pointer', background:'transparent', fontSize:'.82rem'}}>↺ Recargar</button>
+        <button onClick={cargar} className="btn btn-sec btn-sm" style={{marginLeft:'auto'}}>↺ Recargar</button>
       </div>
       {cargando ? <Spinner /> : lista.length === 0
         ? <div className="empty">No hay cesiones en esta categoría.</div>
@@ -12298,27 +12176,23 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
                       {c.estado === 'pendiente' && (
                         <>
                           <button onClick={() => cambiarEstado(c.id, 'aprobada')}
-                                  style={{padding:'.2rem .5rem', fontSize:'.75rem', border:'1.5px solid #198754',
-                                          borderRadius:6, color:'#fff', background:'#198754', cursor:'pointer', marginRight:4}}>
+                                  className="btn btn-exito-lleno btn-sm" style={{marginRight:4}}>
                             Aprobar
                           </button>
                           <button onClick={() => cambiarEstado(c.id, 'rechazada')}
-                                  style={{padding:'.2rem .5rem', fontSize:'.75rem', border:'1.5px solid #dc3545',
-                                          borderRadius:6, color:'#dc3545', background:'transparent', cursor:'pointer'}}>
+                                  className="btn btn-peligro btn-sm">
                             Rechazar
                           </button>
                         </>
                       )}
                       {c.estado === 'aprobada' && (
                         <button onClick={() => cambiarEstado(c.id, 'pendiente')}
-                                style={{padding:'.2rem .5rem', fontSize:'.75rem', border:'1.5px solid #fd7e14',
-                                        borderRadius:6, color:'#fd7e14', background:'transparent', cursor:'pointer', marginRight:4}}>
+                                className="btn btn-aviso btn-sm" style={{marginRight:4}}>
                           Revertir
                         </button>
                       )}
                       <button onClick={() => borrar(c.id)}
-                              style={{padding:'.2rem .45rem', fontSize:'.75rem', border:'1.5px solid var(--borde)',
-                                      borderRadius:6, color:'var(--texto2)', background:'transparent', cursor:'pointer'}}>
+                              className="btn btn-sec btn-sm">
                         ✕
                       </button>
                     </td>
@@ -12648,10 +12522,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
         <div style={{display:'flex', gap:'.28rem', flexWrap:'wrap'}}>
           {Array.from({length:38}, (_, i) => i+1).map(j => (
             <button key={j} onClick={() => { setJornada(j); setMsg(''); }}
-                    style={{padding:'.22rem .48rem', borderRadius:6, fontSize:'.75rem',
-                            border:'1.5px solid var(--borde)', cursor:'pointer',
-                            background: jornada===j?'var(--verde)':'#fff',
-                            color: jornada===j?'#fff':'var(--texto)', fontWeight: jornada===j?700:400}}>
+                    className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
               {j}
             </button>
           ))}
@@ -12659,8 +12530,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
         {!cargando && hayDatos && (
           <button onClick={marcarDesdeLaLiga} disabled={!!importNJ?.cargando}
                   title="Marca los alineados que jugaron 0 minutos según LaLiga Fantasy; revisa y guarda"
-                  style={{marginLeft:'auto', padding:'.32rem .75rem', borderRadius:7, border:'1.5px solid #3b82f6', background:'var(--fondo-alt)',
-                          color:'#1d4ed8', cursor: importNJ?.cargando ? 'wait' : 'pointer', fontWeight:600, fontSize:'.83rem', whiteSpace:'nowrap'}}>
+                  className="btn btn-sec btn-sm" style={{marginLeft:'auto', whiteSpace:'nowrap'}}>
             {importNJ?.cargando ? 'Consultando…' : `⬇️ Marcar desde LaLiga Fantasy J${jornada}`}
           </button>
         )}
@@ -14400,8 +14270,8 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
     <div style={{border:'1.5px dashed var(--borde)', borderRadius:8, padding:'.6rem', margin:'.5rem 0', background:'var(--fondo-alt)', fontSize:'.8rem'}}>
       <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.4rem'}}>
         <strong>Equipos: {sel.length}</strong>
-        <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => { setSel(participantes.map(p => p.id)); reset(); }}>Todos</button>
-        <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => { setSel([]); reset(); }}>Ninguno</button>
+        <button className="btn btn-sec btn-xs" onClick={() => { setSel(participantes.map(p => p.id)); reset(); }}>Todos</button>
+        <button className="btn btn-sec btn-xs" onClick={() => { setSel([]); reset(); }}>Ninguno</button>
         <span style={{marginLeft:'.6rem'}}>Grupos:</span>
         <input type="number" min="1" max="26" value={nG} onChange={e => { setNG(e.target.value); reset(); }}
                style={{...inp, width:52, textAlign:'center', padding:'.22rem .3rem'}} />
@@ -14415,9 +14285,9 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
             <option value="">—</option>
             {fasesAnt.map(f => <option key={f.id} value={f.id}>{f.nombre}</option>)}
           </select>
-          <button disabled={busy || !faseAnt} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarAnt}>Cargar sus grupos</button>
+          <button disabled={busy || !faseAnt} className="btn btn-sec btn-xs" onClick={cargarAnt}>Cargar sus grupos</button>
           {ant && <>
-            <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => { setSel([...new Set(ant.grupos.flatMap(g => g.ids))]); reset(); }}>Elegir sus equipos</button>
+            <button className="btn btn-sec btn-xs" onClick={() => { setSel([...new Set(ant.grupos.flatMap(g => g.ids))]); reset(); }}>Elegir sus equipos</button>
             <span style={{color:'var(--texto2)'}}>{ant.grupos.length} grupos de {ant.nombre}{ant.sinTerminar ? ' (no ha terminado: la clasificación aún puede cambiar)' : ''}</span>
           </>}
         </div>
@@ -14438,11 +14308,11 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
                               hayGrupos={!!ant} equipos={sel} info={info} nom={nombre} estilos={estilos} nGrupos={n} divisiones={divisionesSel} />
       {error && <div style={{color:'#dc3545', marginBottom:'.4rem', fontWeight:600}}>{error}</div>}
       <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center'}}>
-        <button disabled={busy || !valido} style={{...sBtn, fontWeight:700, opacity: valido ? 1 : .5}}
+        <button disabled={busy || !valido} className="btn btn-sec btn-sm" style={{opacity: valido ? 1 : .5}}
                 title={valido ? '' : 'Hacen falta al menos 2 equipos por grupo'}
                 onClick={sortear}>🎲 {res ? 'Repetir sorteo' : 'Sortear'}</button>
         {!valido && sel.length > 0 && <span style={{color:'var(--texto2)'}}>Hacen falta al menos 2 equipos por grupo.</span>}
-        <button style={{...sBtn, marginLeft:'auto'}} onClick={onCancelar}>Cancelar</button>
+        <button className="btn btn-sec btn-sm" style={{marginLeft:'auto'}} onClick={onCancelar}>Cancelar</button>
       </div>
       {res && (
         <div style={{marginTop:'.5rem', borderTop:'1px solid var(--borde)', paddingTop:'.45rem'}}>
@@ -15777,12 +15647,12 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     <div className="card">
       <div style={{display:'flex', alignItems:'center', gap:'.5rem', marginBottom:'1rem', flexWrap:'wrap'}}>
         {(compSel||faseSel) && (
-          <button style={sBtn} onClick={() => { if (faseSel) setFaseSel(null); else setCompSel(null); }}>← Volver</button>
+          <button className="btn btn-sec btn-sm" onClick={() => { if (faseSel) setFaseSel(null); else setCompSel(null); }}>← Volver</button>
         )}
         <h2 style={{margin:0, flex:1}}>
           {!compSel ? 'Torneos' : !faseSel ? compAct?.nombre : `${compAct?.nombre} · ${faseAct?.nombre}`}
         </h2>
-        {compSel && !faseSel && compAct && <button style={sBtn} disabled={busy} onClick={() => renombrarComp(compAct)}>✏️ Renombrar</button>}
+        {compSel && !faseSel && compAct && <button className="btn btn-sec btn-sm" disabled={busy} onClick={() => renombrarComp(compAct)}>✏️ Renombrar</button>}
         {msg && <span style={{fontWeight:600, fontSize:'.85rem', color: msg.startsWith('Error') ? '#dc3545' : 'var(--verde)'}}>{msg}</span>}
       </div>
 
@@ -15797,9 +15667,9 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                 {hijo && <span style={{color:'var(--texto2)', fontWeight:400}}>↳ </span>}
                 {c.nombre}{c.consolacion && <span style={{fontWeight:400, fontSize:'.78rem', color:'var(--texto2)'}}> · 🩹 Consolación</span>}
               </span>
-              <button style={sBtn} onClick={() => setCompSel(c.id)}>Gestionar</button>
-              <button style={sBtn} disabled={busy} onClick={() => renombrarComp(c)}>Renombrar</button>
-              <button style={dBtn} onClick={() => borrarComp(c.id)}>Borrar</button>
+              <button className="btn btn-sec btn-sm" onClick={() => setCompSel(c.id)}>Gestionar</button>
+              <button className="btn btn-sec btn-sm" disabled={busy} onClick={() => renombrarComp(c)}>Renombrar</button>
+              <button className="btn btn-peligro btn-sm" onClick={() => borrarComp(c.id)}>Borrar</button>
             </div>
           );
         })}
@@ -15818,7 +15688,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
             <button className="btn-cancel" onClick={()=>{setShowNewComp(false);setNewCompName('');setNewCompTipo('');}}>Cancelar</button>
           </div>
         ) : (
-          <button style={{...sBtn, marginTop:'.5rem'}} onClick={()=>setShowNewComp(true)}>+ Nueva competición</button>
+          <button className="btn btn-sec btn-sm" style={{marginTop:'.5rem'}} onClick={()=>setShowNewComp(true)}>+ Nueva competición</button>
         )}
       </>)}
 
@@ -15861,8 +15731,8 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                        style={{...rowB, marginBottom:'.3rem', cursor:'grab', opacity: arrastrando === c.id ? .4 : 1}}>
                     <span style={{color:'var(--texto2)'}}>⠿</span>
                     <span style={{flex:1, fontWeight:600}}>{k + 2}. {c.nombre}</span>
-                    <button style={sBtn} disabled={k === 0} onClick={() => moverEnGrupo(compSel, c.id, k - 1)} title="Subir">↑</button>
-                    <button style={sBtn} disabled={k === hijos.length - 1} onClick={() => moverEnGrupo(compSel, c.id, k + 1)} title="Bajar">↓</button>
+                    <button className="btn btn-sec btn-sm" disabled={k === 0} onClick={() => moverEnGrupo(compSel, c.id, k - 1)} title="Subir">↑</button>
+                    <button className="btn btn-sec btn-sm" disabled={k === hijos.length - 1} onClick={() => moverEnGrupo(compSel, c.id, k + 1)} title="Bajar">↓</button>
                   </div>
                 ))}
               </div>
@@ -15878,8 +15748,8 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                 · {TIPOS_FASE[f.tipo] || f.tipo}{f.modo==='puntos' ? ' · Liga Fantástica' : ''}{f.penaltis && f.tipo==='sueltos' ? ' · 🥅 Penaltis' : ''}
               </span>
             </span>
-            <button style={sBtn} onClick={()=>setFaseSel(f.id)}>Gestionar</button>
-            <button style={dBtn} onClick={()=>borrarFase(f.id)}>Borrar</button>
+            <button className="btn btn-sec btn-sm" onClick={()=>setFaseSel(f.id)}>Gestionar</button>
+            <button className="btn btn-peligro btn-sm" onClick={()=>borrarFase(f.id)}>Borrar</button>
           </div>
         ))}
         {showNewFase ? (
@@ -15901,7 +15771,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
             <button className="btn-cancel" onClick={()=>{setShowNewFase(false);setNewFaseName('');}}>Cancelar</button>
           </div>
         ) : (
-          <button style={{...sBtn, marginTop:'.5rem'}} onClick={()=>setShowNewFase(true)}>+ Añadir fase</button>
+          <button className="btn btn-sec btn-sm" style={{marginTop:'.5rem'}} onClick={()=>setShowNewFase(true)}>+ Añadir fase</button>
         )}
       </>)}
 
@@ -15918,7 +15788,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                          border:'1.5px solid var(--borde)', background:'var(--fondo-alt)',
                          fontSize:'.88rem', textAlign:'center'}} />
           <span style={{fontSize:'.82rem', color:'var(--texto2)'}}>{esPuntos ? 'pts sumados al local' : 'pts sumados al local antes del baremo'}</span>
-          <button style={{...sBtn, marginLeft:'auto'}} onClick={guardarPtsLocal}>Guardar</button>
+          <button className="btn btn-sec btn-sm" style={{marginLeft:'auto'}} onClick={guardarPtsLocal}>Guardar</button>
           {(faseAct?.pts_local ?? 0) > 0 && (
             <span style={{fontSize:'.78rem', color:'var(--texto2)', fontStyle:'italic'}}>
               Actual: +{faseAct.pts_local} pts
@@ -15943,17 +15813,17 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                   <span key={j} style={{display:'inline-flex', alignItems:'center', gap:'.3rem', padding:'.15rem .45rem', borderRadius:8,
                                         border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', fontSize:'.8rem'}}>
                     <strong>J{j}</strong>
-                    <button disabled={busy} style={{...sBtn, fontSize:'.72rem', padding:'.1rem .4rem'}} onClick={() => calcularJornadaPuntos(j)}>
+                    <button disabled={busy} className="btn btn-sec btn-xs" onClick={() => calcularJornadaPuntos(j)}>
                       {calculada ? '↻ Recalcular' : '▶ Calcular'}
                     </button>
                     <button title="Quitar jornada" onClick={() => guardarJornadasFase(jornadasFase.filter(x => x !== j))}
-                            style={{border:'none', background:'none', cursor:'pointer', color:'#dc3545', fontWeight:700, padding:'0 2px'}}>×</button>
+                            className="btn-texto peligro">×</button>
                   </span>
                 );
               })}
               <input type="number" min="1" max="38" placeholder="J" value={jNueva} onChange={e => setJNueva(e.target.value)}
                      style={{...inp, width:60, textAlign:'center', padding:'.3rem .4rem'}} />
-              <button style={{...sBtn, fontSize:'.76rem'}}
+              <button className="btn btn-sec btn-sm"
                       onClick={() => { const j = parseInt(jNueva); if (j >= 1 && j <= 38) { guardarJornadasFase([...jornadasFase, j]); setJNueva(''); } }}>
                 + Jornada
               </button>
@@ -15969,10 +15839,10 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
             <div key={g.id} style={{border:'1.5px solid var(--borde)', borderRadius:9, padding:'.75rem', marginBottom:'.75rem', background:'var(--fondo-sub)'}}>
               <div style={{display:'flex', alignItems:'center', gap:'.5rem', marginBottom:'.5rem', flexWrap:'wrap'}}>
                 <strong style={{flex:1}}>{g.nombre}</strong>
-                {!esPuntos && <button style={sBtn} onClick={()=>generarCalendario(g.id)} disabled={busy}>
+                {!esPuntos && <button className="btn btn-sec btn-sm" onClick={()=>generarCalendario(g.id)} disabled={busy}>
                   {mG.length>0 ? '↻ Regenerar' : '⚙ Generar calendario'}
                 </button>}
-                <button style={dBtn} onClick={()=>borrarGrupo(g.id)}>Borrar</button>
+                <button className="btn btn-peligro btn-sm" onClick={()=>borrarGrupo(g.id)}>Borrar</button>
               </div>
               {/* Equipos */}
               <div style={{marginBottom:'.5rem'}}>
@@ -15983,7 +15853,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                   {miembros.map(pid=>(
                     <span key={pid} style={{display:'inline-flex', alignItems:'center', gap:'.2rem', padding:'.12rem .4rem', borderRadius:10, border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', fontSize:'.78rem'}}>
                       {nomMap[pid]||pid}
-                      <button onClick={()=>removeTeam(g.id,pid)} style={{border:'none',background:'none',cursor:'pointer',color:'#dc3545',fontWeight:700,fontSize:'.72rem',padding:'0 1px'}}>×</button>
+                      <button onClick={()=>removeTeam(g.id,pid)} className="btn-texto peligro" style={{fontSize:'.72rem'}}>×</button>
                     </span>
                   ))}
                 </div>
@@ -15997,7 +15867,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                     <button className="btn-cancel" onClick={()=>{setAddToGrupo(null);setAddPid('');}}>✕</button>
                   </div>
                 ) : (
-                  <button style={{...sBtn, fontSize:'.76rem'}} onClick={()=>setAddToGrupo(g.id)}>+ Equipo</button>
+                  <button className="btn btn-sec btn-sm" onClick={()=>setAddToGrupo(g.id)}>+ Equipo</button>
                 )}
               </div>
               {esPuntos && miembros.length>0 && (
@@ -16025,10 +15895,10 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                             <input type="number" min="1" placeholder="J"
                               value={jRonda[key]??''} onChange={e=>setJRonda(p=>({...p,[key]:e.target.value}))}
                               style={{...inp, width:55, textAlign:'center', padding:'.3rem .4rem'}} />
-                            <button style={{...sBtn, fontSize:'.76rem'}} onClick={()=>asignarJornadaRonda(g.id,r)}>Asignar</button>
-                            <button disabled={busy||!jornadaAsig} style={{...sBtn, fontSize:'.76rem', background:'rgba(15,80,180,0.18)', borderColor:'var(--borde)', opacity:jornadaAsig?1:.45}} onClick={()=>calcularRonda(g.id,r,jornadaAsig)}>▶ Calcular</button>
+                            <button className="btn btn-sec btn-sm" onClick={()=>asignarJornadaRonda(g.id,r)}>Asignar</button>
+                            <button disabled={busy||!jornadaAsig} className="btn btn-sec btn-sm" style={{opacity:jornadaAsig?1:.45}} onClick={()=>calcularRonda(g.id,r,jornadaAsig)}>▶ Calcular</button>
                             <button disabled={busy||!jornadaAsig} title="Copiar los resultados de esta ronda"
-                              style={{...sBtn, fontSize:'.76rem', opacity:jornadaAsig?1:.45}}
+                              className="btn btn-sec btn-sm" style={{opacity:jornadaAsig?1:.45}}
                               onClick={()=>copiarResultadosJornada(ms, jornadaAsig, `g_${key}`, `${g.nombre} · Ronda ${r}`)}>
                               {copiadoJ===`g_${key}` ? '¡Copiado!' : '📋 Copiar'}
                             </button>
@@ -16038,7 +15908,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                           <div key={m.id} style={{fontSize:'.8rem', color:'var(--texto2)', display:'flex', alignItems:'center', gap:'.5rem', padding:'.1rem 0'}}>
                             <span style={{flex:1}}>{nomMap[m.participante_local_id]||'?'} <span style={{opacity:.5}}>vs</span> {nomMap[m.participante_visitante_id]||'?'}</span>
                             {m.goles_local!=null && <span style={{fontWeight:700, color:'var(--texto)', fontSize:'.82rem', minWidth:40, textAlign:'center'}}>{m.goles_local}—{m.goles_visitante}</span>}
-                            <button style={{...dBtn, fontSize:'.7rem', padding:'.1rem .35rem'}} onClick={()=>borrarPartido(m.id)}>×</button>
+                            <button className="btn btn-peligro btn-xs" onClick={()=>borrarPartido(m.id)}>×</button>
                           </div>
                         ))}
                       </div>
@@ -16064,9 +15934,9 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
           </div>
         ) : (
           <div style={{display:'flex', gap:'.4rem', flexWrap:'wrap'}}>
-            <button style={sBtn} onClick={()=>setShowNewGrupo(true)}>+ Nuevo grupo</button>
+            <button className="btn btn-sec btn-sm" onClick={()=>setShowNewGrupo(true)}>+ Nuevo grupo</button>
             {puedeSortearGrupos && !showSorteoG && (
-              <button style={sBtn} onClick={()=>setShowSorteoG(true)} title="Elige participantes y número de grupos; se reparten al azar">🎲 Sortear grupos</button>
+              <button className="btn btn-sec btn-sm" onClick={()=>setShowSorteoG(true)} title="Elige participantes y número de grupos; se reparten al azar">🎲 Sortear grupos</button>
             )}
           </div>
         )}
@@ -16095,7 +15965,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
               <input type="number" step="0.5" value={penCfg.umbral} onChange={e => setPenCfg(c => ({ ...c, umbral: e.target.value }))}
                      style={{...inp, width:62, textAlign:'center', padding:'.26rem .35rem'}} />
               <span>pts o más</span>
-              <button style={{...sBtn, marginLeft:'auto'}} onClick={guardarPenCfg}>Guardar</button>
+              <button className="btn btn-sec btn-sm" style={{marginLeft:'auto'}} onClick={guardarPenCfg}>Guardar</button>
             </div>
             <div style={{fontSize:'.74rem', color:'var(--texto2)', fontStyle:'italic', marginTop:'.3rem'}}>
               Común a todos los torneos de la liga; solo lo cambia el admin. Las tandas ya calculadas no cambian hasta pulsar ↻.
@@ -16108,8 +15978,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
             <span style={{fontSize:'.8rem', color:'var(--texto2)'}}>Copiar resultados:</span>
             {jornadasSueltos.map(j=>(
               <button key={j} disabled={busy} onClick={()=>copiarResultadosJornada(partidos.filter(m=>m.jornada_fantasy===j), j, `s_${j}`)}
-                style={{padding:'.18rem .55rem', borderRadius:6, fontSize:'.75rem', border:'1.5px solid var(--borde)',
-                        background:'var(--fondo)', cursor:'pointer', fontWeight:600}}>
+                className="btn btn-sec btn-sm">
                 {copiadoJ===`s_${j}` ? '¡Copiado!' : `📋 J${j}`}
               </button>
             ))}
@@ -16151,18 +16020,18 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                             <span style={{fontSize:'.74rem', color:'var(--texto2)'}} title="Se calculan con ↻ cuando la jornada esté cerrada y archivada">pen. pendientes</span>
                           )}
                           <button disabled={busy||!m.jornada_fantasy} title="Recalcular el resultado con los puntos actuales"
-                            style={{...sBtn,fontSize:'.72rem',padding:'.15rem .45rem',opacity:m.jornada_fantasy?1:.45}}
+                            className="btn btn-sec btn-xs" style={{opacity:m.jornada_fantasy?1:.45}}
                             onClick={()=>calcularSuelto(m)}>↻</button>
                           {faseAct?.penaltis && m.goles_local === m.goles_visitante && (
                             <button disabled={busy} title="Escribir a mano el marcador de la tanda de penaltis"
-                              style={{...sBtn,fontSize:'.72rem',padding:'.15rem .45rem'}} onClick={()=>penaltisManual(m)}>✎</button>
+                              className="btn btn-sec btn-xs" onClick={()=>penaltisManual(m)}>✎</button>
                           )}
                         </span>
-                      : <button disabled={busy||!m.jornada_fantasy} style={{...sBtn,fontSize:'.75rem',opacity:m.jornada_fantasy?1:.45}} onClick={()=>calcularSuelto(m)}>▶ Calcular</button>
+                      : <button disabled={busy||!m.jornada_fantasy} className="btn btn-sec btn-sm" style={{opacity:m.jornada_fantasy?1:.45}} onClick={()=>calcularSuelto(m)}>▶ Calcular</button>
                     }
                   </td>
                   <td style={{textAlign:'right',padding:'.35rem .5rem'}}>
-                    <button style={dBtn} onClick={()=>borrarPartido(m.id)}>×</button>
+                    <button className="btn btn-peligro btn-sm" onClick={()=>borrarPartido(m.id)}>×</button>
                   </td>
                 </tr>
               ))}
@@ -16586,9 +16455,9 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       <div style={{border:'1.5px dashed var(--borde)', borderRadius:8, padding:'.55rem', margin:'.3rem 0 .5rem', background:'var(--fondo-alt)', fontSize:'.8rem'}}>
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center', marginBottom:'.4rem'}}>
           <strong>Equipos: {s.sel.length}{s.exentos.length ? ` (${s.exentos.length} exento${s.exentos.length === 1 ? '' : 's'})` : ''}</strong>
-          <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: participantes.map(p => p.id), preview: null }))}>Todos</button>
-          <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: [], exentos: [], preview: null }))}>Ninguno</button>
-          {r > 1 && fuenteRonda(fase, r) && <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSorteo(x => ({ ...x, sel: equiposFuente(r), exentos: [], preview: null }))}>
+          <button className="btn btn-sec btn-xs" onClick={() => setSorteo(x => ({ ...x, sel: participantes.map(p => p.id), preview: null }))}>Todos</button>
+          <button className="btn btn-sec btn-xs" onClick={() => setSorteo(x => ({ ...x, sel: [], exentos: [], preview: null }))}>Ninguno</button>
+          {r > 1 && fuenteRonda(fase, r) && <button className="btn btn-sec btn-xs" onClick={() => setSorteo(x => ({ ...x, sel: equiposFuente(r), exentos: [], preview: null }))}>
             {fuenteRonda(fase, r).toma === 'perdedores' ? 'Perdedores' : 'Ganadores'} de {rondaElim(fase, fuenteRonda(fase, r).de)?.nombre}</button>}
         </div>
         {fasesGrupos.length > 0 && (
@@ -16601,7 +16470,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
             <input type="number" min="1" max="8" value={s.n} onChange={e => setSorteo(x => ({ ...x, n: e.target.value }))}
                    style={{...inp, width:48, textAlign:'center', padding:'.22rem .3rem'}} />
             <span>primeros de cada grupo</span>
-            <button disabled={busy} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarClasificados}>Cargar</button>
+            <button disabled={busy} className="btn btn-sec btn-xs" onClick={cargarClasificados}>Cargar</button>
           </div>
         )}
         {s.gruposFase && (
@@ -16647,7 +16516,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                        style={{...inp, width:48, textAlign:'center', padding:'.22rem .3rem'}} />
                 <span>.º en adelante de cada grupo</span>
               </>}
-              <button disabled={busy || !fo} style={{...sBtn, fontSize:'.72rem'}} onClick={cargarEliminados}>Cargar</button>
+              <button disabled={busy || !fo} className="btn btn-sec btn-xs" onClick={cargarEliminados}>Cargar</button>
             </div>
           );
         })()}
@@ -16669,11 +16538,11 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                                 equipos={jueganSorteo(s)} info={infoDe(s)} nom={nom} estilos={estilos} />
         {s.error && <div style={{color:'#dc3545', marginBottom:'.4rem', fontWeight:600}}>{s.error}</div>}
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', alignItems:'center'}}>
-          <button disabled={busy} style={{...sBtn, fontWeight:700}} onClick={sortear}>🎲 {s.preview && !s.patron ? 'Repetir sorteo' : 'Sortear'}</button>
+          <button disabled={busy} className="btn btn-sec btn-sm" onClick={sortear}>🎲 {s.preview && !s.patron ? 'Repetir sorteo' : 'Sortear'}</button>
           {hayPatron && !s.patron && (
-            <button style={sBtn} onClick={() => setSorteo(x => ({ ...x, preview: crucesPorPatron(x.grupos, nUniforme(x.grupos)), patron: true, exentos: [], error: '' }))}>📋 Usar el patrón</button>
+            <button className="btn btn-sec btn-sm" onClick={() => setSorteo(x => ({ ...x, preview: crucesPorPatron(x.grupos, nUniforme(x.grupos)), patron: true, exentos: [], error: '' }))}>📋 Usar el patrón</button>
           )}
-          <button style={{...sBtn, marginLeft:'auto'}} onClick={() => setSorteo(null)}>Cancelar</button>
+          <button className="btn btn-sec btn-sm" style={{marginLeft:'auto'}} onClick={() => setSorteo(null)}>Cancelar</button>
         </div>
         {s.preview && (
           <div style={{marginTop:'.5rem', borderTop:'1px solid var(--borde)', paddingTop:'.4rem'}}>
@@ -16824,8 +16693,8 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
               </label>
             )}
             <button disabled={busy || !pendienteGuardar} onClick={() => guardarRonda(r)}
-                    style={{...sBtn, marginLeft:'auto', fontWeight: pendienteGuardar ? 700 : 400, opacity: pendienteGuardar ? 1 : .5}}>Guardar</button>
-            {r === rondas.length && <button disabled={busy} style={dBtn} onClick={borrarRonda}>Borrar</button>}
+                    className={`btn btn-sm ${pendienteGuardar ? 'btn-pri' : 'btn-sec'}`} style={{marginLeft:'auto', opacity: pendienteGuardar ? 1 : .5}}>Guardar</button>
+            {r === rondas.length && <button disabled={busy} className="btn btn-peligro btn-sm" onClick={borrarRonda}>Borrar</button>}
           </div>
           {clD && (
             <div style={{display:'flex', alignItems:'center', gap:'.35rem', flexWrap:'wrap', margin:'-.2rem 0 .5rem', fontSize:'.8rem'}}>
@@ -16870,7 +16739,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                            onChange={() => editarCruce(c, c.exento ? { exento: false } : { exento: true, visitante_id: null })} />
                     Exento
                   </label>
-                  <button disabled={busy} style={{...dBtn, fontSize:'.7rem', padding:'.1rem .35rem'}} onClick={() => borrarCruce(c)}>×</button>
+                  <button disabled={busy} className="btn btn-peligro btn-xs" onClick={() => borrarCruce(c)}>×</button>
                 </div>
                 {ms.map(m => {
                   const posibleTanda = partidoJugado(m) && requiereTandaElim(m, m.goles_local, m.goles_visitante, fase, partidos);
@@ -16882,12 +16751,12 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                         {m.penaltis_local != null && <span style={{fontWeight:600}}> {textoPenaltis(m, nom)}{m.penaltis_detalle?.manual ? ' ✎' : ''}</span>}
                         {posibleTanda && m.penaltis_local == null && <span style={{color:'var(--texto2)'}}> · pen. pendientes</span>}
                       </span>
-                      <button disabled={busy || !m.jornada_fantasy} style={{...sBtn, fontSize:'.72rem', padding:'.15rem .45rem', opacity: m.jornada_fantasy ? 1 : .45}}
+                      <button disabled={busy || !m.jornada_fantasy} className="btn btn-sec btn-xs" style={{opacity: m.jornada_fantasy ? 1 : .45}}
                               title={partidoJugado(m) ? 'Recalcular con los puntos actuales' : 'Calcular el resultado'} onClick={() => calcular(m)}>
                         {partidoJugado(m) ? '↻' : '▶ Calcular'}
                       </button>
                       {posibleTanda && <button disabled={busy} title="Escribir a mano el marcador de la tanda de penaltis"
-                                               style={{...sBtn, fontSize:'.72rem', padding:'.15rem .45rem'}} onClick={() => penManual(m)}>✎</button>}
+                                               className="btn btn-sec btn-xs" onClick={() => penManual(m)}>✎</button>}
                       <div style={{flexBasis:'100%'}}><DetalleTanda m={m} nombre={nom} /></div>
                     </div>
                   );
@@ -16896,10 +16765,10 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                   <div style={{display:'flex', alignItems:'center', gap:'.4rem', flexWrap:'wrap', fontSize:'.78rem', padding:'.3rem 0 0 1.6rem', color}}>
                     <span style={{fontWeight:600}}>{textoCruce(c, res, fase, nom) || (res.estado === 'pendiente' ? 'Pendiente' : '')}</span>
                     {!c.exento && !c.ganador_manual && (res.estado === 'empate' || res.estado === 'pendiente' || res.estado === 'jugando') && <>
-                      <button disabled={busy} style={{...sBtn, fontSize:'.7rem', padding:'.12rem .4rem'}} onClick={() => decidirManual(c, c.local_id)}>Pasa {nom(c.local_id)}</button>
-                      <button disabled={busy} style={{...sBtn, fontSize:'.7rem', padding:'.12rem .4rem'}} onClick={() => decidirManual(c, c.visitante_id)}>Pasa {nom(c.visitante_id)}</button>
+                      <button disabled={busy} className="btn btn-sec btn-xs" onClick={() => decidirManual(c, c.local_id)}>Pasa {nom(c.local_id)}</button>
+                      <button disabled={busy} className="btn btn-sec btn-xs" onClick={() => decidirManual(c, c.visitante_id)}>Pasa {nom(c.visitante_id)}</button>
                     </>}
-                    {c.ganador_manual && <button disabled={busy} style={{...sBtn, fontSize:'.7rem', padding:'.12rem .4rem'}} onClick={() => decidirManual(c, null)}>Quitar decisión manual</button>}
+                    {c.ganador_manual && <button disabled={busy} className="btn btn-sec btn-xs" onClick={() => decidirManual(c, null)}>Quitar decisión manual</button>}
                   </div>
                 )}
               </div>
@@ -16915,18 +16784,18 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
             {/* Calcular la ronda entera o, en ida y vuelta, cada partido por separado */}
             {(ronda.formato === 'ida_vuelta' ? [[1, 'ida'], [2, 'vuelta']] : [[null, '']]).map(([n, parte]) =>
               psR.some(m => m.jornada_fantasy && (n == null || m.partido_n === n)) ? (
-                <button key={parte || 'unico'} disabled={busy} style={{...sBtn, fontSize:'.76rem', fontWeight:700, background:'rgba(15,80,180,0.18)'}}
+                <button key={parte || 'unico'} disabled={busy} className="btn btn-sec btn-sm"
                         title={`Calcula (o recalcula) ${parte ? `los partidos de ${parte}` : 'todos los partidos'} de la ronda con jornada asignada y actualiza quién pasa; las jornadas sin puntos se saltan`}
                         onClick={() => calcularRondaElim(r, n)}>
                   ▶ Calcular {ronda.nombre || `ronda ${r}`}{parte ? ` ${parte}` : ''}
                 </button>
               ) : null)}
-            {!(fase.cuadro === 'fijo' && r > 1) && <button disabled={busy} style={{...sBtn, fontSize:'.76rem'}} onClick={() => anadirCruce(r)}>+ Cruce</button>}
+            {!(fase.cuadro === 'fijo' && r > 1) && <button disabled={busy} className="btn btn-sec btn-sm" onClick={() => anadirCruce(r)}>+ Cruce</button>}
             {puedeSortear(r) && sorteo?.r !== r && (
-              <button disabled={busy} style={{...sBtn, fontSize:'.76rem'}} onClick={() => abrirSorteo(r)}>🎲 Sorteo / clasificados</button>
+              <button disabled={busy} className="btn btn-sec btn-sm" onClick={() => abrirSorteo(r)}>🎲 Sorteo / clasificados</button>
             )}
             {(iv ? [1, 2] : [1]).map(n => ronda.jornadas?.[n - 1] && psR.some(m => m.partido_n === n) ? (
-              <button key={n} disabled={busy} style={{...sBtn, fontSize:'.76rem'}} onClick={() => copiar(n)}>
+              <button key={n} disabled={busy} className="btn btn-sec btn-sm" onClick={() => copiar(n)}>
                 {copiadoJ === `e_${r}_${n}` ? '¡Copiado!' : `📋 ${iv ? (n === 1 ? 'Ida' : 'Vuelta') : 'Copiar'}`}
               </button>
             ) : null)}
@@ -16935,8 +16804,8 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       );
     })}
     <div style={{display:'flex', gap:'.4rem', flexWrap:'wrap'}}>
-      <button disabled={busy} style={sBtn} onClick={anadirRonda}>+ Añadir ronda</button>
-      {rondas.length > 1 && <button disabled={busy} style={sBtn} title="Por ejemplo, el partido por el 3.er puesto entre los perdedores de semifinales"
+      <button disabled={busy} className="btn btn-sec btn-sm" onClick={anadirRonda}>+ Añadir ronda</button>
+      {rondas.length > 1 && <button disabled={busy} className="btn btn-sec btn-sm" title="Por ejemplo, el partido por el 3.er puesto entre los perdedores de semifinales"
                                     onClick={anadirRondaClasif}>+ Ronda de clasificación 🏅</button>}
     </div>
   </>);
@@ -17198,7 +17067,7 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
           <span style={{fontWeight:600}}>Rondas:</span>
           <input type="number" min="1" max="30" value={rondasTxt} onChange={e => setRondasTxt(e.target.value)} disabled={modo === 'previo' && partidos.length > 0}
                  style={{...inp, width:56, textAlign:'center', padding:'.26rem .3rem'}} />
-          {String(nR) !== rondasTxt && <button style={sBtn} onClick={guardarRondas}>Guardar</button>}
+          {String(nR) !== rondasTxt && <button className="btn btn-sec btn-sm" onClick={guardarRondas}>Guardar</button>}
         </span>
       </div>
       <div style={{fontSize:'.76rem', color:'var(--texto2)', marginTop:'.35rem'}}>
@@ -17213,10 +17082,10 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
     <div style={{border:'1.5px solid var(--borde)', borderRadius:9, padding:'.6rem .7rem', marginBottom:'.75rem', background:'var(--fondo-sub)', fontSize:'.82rem'}}>
       <div style={{display:'flex', alignItems:'center', gap:'.4rem', flexWrap:'wrap', marginBottom:'.35rem'}}>
         <strong>Equipos ({(selEq || equipos).length})</strong>
-        {selEq == null && partidos.length === 0 && <button style={{...sBtn, fontSize:'.74rem'}} onClick={() => setSelEq([...equipos])}>Editar</button>}
+        {selEq == null && partidos.length === 0 && <button className="btn btn-sec btn-xs" onClick={() => setSelEq([...equipos])}>Editar</button>}
         {selEq != null && <>
-          <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSelEq(participantes.map(p => p.id))}>Todos</button>
-          <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => setSelEq([])}>Ninguno</button>
+          <button className="btn btn-sec btn-xs" onClick={() => setSelEq(participantes.map(p => p.id))}>Todos</button>
+          <button className="btn btn-sec btn-xs" onClick={() => setSelEq([])}>Ninguno</button>
           <button disabled={busy} className="btn-ok" onClick={guardarEquipos}>Guardar</button>
           <button className="btn-cancel" onClick={() => setSelEq(null)}>Cancelar</button>
         </>}
@@ -17244,10 +17113,10 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
           {errorS && <div style={{color:'#dc3545', marginBottom:'.4rem', fontWeight:600}}>{errorS}</div>}
         </>}
         <div style={{display:'flex', gap:'.4rem', flexWrap:'wrap', alignItems:'center'}}>
-          <button disabled={busy} style={{...sBtn, fontWeight:700}} onClick={generar}>
+          <button disabled={busy} className="btn btn-sec btn-sm" onClick={generar}>
             🎲 {preview ? 'Repetir' : modo === 'previo' ? `Sortear el calendario (${nR} rondas)` : siguiente === 1 ? 'Sortear la ronda 1' : `Emparejar la ronda ${siguiente}`}
           </button>
-          {preview && <button style={{...sBtn, marginLeft:'auto'}} onClick={() => setPreview(null)}>Cancelar</button>}
+          {preview && <button className="btn btn-sec btn-sm" style={{marginLeft:'auto'}} onClick={() => setPreview(null)}>Cancelar</button>}
         </div>
         {preview && (
           <div style={{marginTop:'.45rem', borderTop:'1px solid var(--borde)', paddingTop:'.4rem'}}>
@@ -17289,16 +17158,16 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
           <span style={{display:'inline-flex', gap:'.3rem', alignItems:'center', marginLeft:'auto', fontWeight:400}}>
             <input type="number" min="1" max="38" placeholder="J" value={jRonda[r] ?? ''} onChange={e => setJRonda(x => ({ ...x, [r]: e.target.value }))}
                    style={{...inp, width:52, textAlign:'center', padding:'.22rem .3rem'}} />
-            <button style={{...sBtn, fontSize:'.72rem'}} onClick={() => asignarJornada(r)}>Asignar</button>
-            <button disabled={busy || !j} style={{...sBtn, fontSize:'.72rem', opacity: j ? 1 : .45}} onClick={() => calcularRonda(r, j)}>
+            <button className="btn btn-sec btn-xs" onClick={() => asignarJornada(r)}>Asignar</button>
+            <button disabled={busy || !j} className="btn btn-sec btn-xs" style={{opacity: j ? 1 : .45}} onClick={() => calcularRonda(r, j)}>
               {ms.filter(m => !esDescanso(m)).some(partidoJugado) ? '↻ Recalcular' : '▶ Calcular'}
             </button>
-            <button disabled={busy || !j} style={{...sBtn, fontSize:'.72rem', opacity: j ? 1 : .45}}
+            <button disabled={busy || !j} className="btn btn-sec btn-xs" style={{opacity: j ? 1 : .45}}
                     onClick={() => copiarResultadosJornada(ms.filter(m => !esDescanso(m)), j, `sz_${r}`, `Ronda ${r}`)}>
               {copiadoJ === `sz_${r}` ? '¡Copiado!' : '📋'}
             </button>
             {(modo === 'previo' ? r === 1 : r === ultima) && !(modo === 'previo' ? hayResultados : ms.some(partidoJugado)) && (
-              <button style={{...dBtn, fontSize:'.7rem'}} onClick={borrarUltima}>{modo === 'previo' ? 'Borrar calendario' : 'Borrar ronda'}</button>
+              <button className="btn btn-peligro btn-xs" onClick={borrarUltima}>{modo === 'previo' ? 'Borrar calendario' : 'Borrar ronda'}</button>
             )}
           </span>
         )} />
@@ -17489,7 +17358,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
                     <td style={{fontWeight:600}}>{nombre(d.participante_id)}</td>
                     <td style={{textAlign:'right'}}>
                       <button onClick={() => quitarDelegado(d)}
-                              style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer', fontSize:'.82rem'}}>Quitar</button>
+                              className="btn-texto peligro" style={{fontSize:'.82rem'}}>Quitar</button>
                     </td>
                   </tr>
                 ))}
@@ -17715,7 +17584,7 @@ function EditorCierrePalmares({ federacion, participantes, valor, onChange }) {
                 <div key={i} style={{display:'flex', gap:'.4rem', fontSize:'.8rem', padding:'.12rem 0', alignItems:'center'}}>
                   <span style={{flex:1}}>{PALMARES_RECORDS[r.tipo].titulo}: <strong>{fmtNumPalmares(r.valor)}</strong> · {r.equipo}{r.detalle ? ` · ${r.detalle}` : ''}</span>
                   <button onClick={() => quitarRecord(i)} title="Quitar"
-                          style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>
+                          className="btn-texto peligro">✕</button>
                 </div>
               ))}
             </details>
@@ -17770,7 +17639,7 @@ function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, 
             {principales.map(n => <option key={n} value={n}>🩹 Consolación de {n}</option>)}
           </select>
         )}
-        {onQuitar && <button onClick={onQuitar} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>}
+        {onQuitar && <button onClick={onQuitar} className="btn-texto peligro">✕</button>}
       </div>
       <textarea value={valor.lista} rows={4} onChange={e => onChange({ ...valor, lista: e.target.value })}
                 placeholder={valor.tipo === 'torneo'
@@ -17853,7 +17722,7 @@ function EntradaPalmaresAdmin({ e, f = e, comp, participantes, onEditar, onDesca
       <input placeholder="Nota" maxLength={120} value={f.detalle ?? ''} onChange={ev => setF({ ...f, detalle: ev.target.value })}
              style={{...inpPalmares, width:110}} />
       {sucio && <button className="btn-ok" style={{padding:'.25rem .6rem', fontSize:'.78rem'}} onClick={guardar}>Guardar</button>}
-      <button onClick={borrar} title="Quitar" style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>
+      <button onClick={borrar} title="Quitar" className="btn-texto peligro">✕</button>
     </div>
   );
 }
@@ -17882,7 +17751,7 @@ function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange, porPuestos = fal
           </label>
         ))}
         <button onClick={() => onChange({ ...tabla, [codigoPuestoTorneo(n + 1)]: 0 })}
-                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto</button>
+                className="btn-texto" style={{fontSize:'.78rem'}}>+ puesto</button>
       </div>
     );
   }
@@ -17900,11 +17769,11 @@ function TablaPuntosPalmares({ comp, tabla, nPuestos, onChange, porPuestos = fal
       ))}
       {comp.tipo !== 'torneo' ? (
         <button onClick={() => onChange({ ...tabla, [puestos.length + 1]: 0 })}
-                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto</button>
+                className="btn-texto" style={{fontSize:'.78rem'}}>+ puesto</button>
       ) : (
         <button title="Puesto exacto (de las rondas de clasificación)"
                 onClick={() => onChange({ ...tabla, [Math.max(...puestos.filter(p => p > PUESTO_EXACTO)) + 1]: 0 })}
-                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem', fontWeight:600}}>+ puesto exacto</button>
+                className="btn-texto" style={{fontSize:'.78rem'}}>+ puesto exacto</button>
       )}
     </div>
   );
@@ -18233,7 +18102,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
               </select>
               <input value={c.nombre} maxLength={60} disabled={!c.incluir} list="palmares-nombres-importar" onChange={e => set({ nombre: e.target.value })}
                      style={{...inpPalmares, width:200}} />
-              {c.incluir && <button style={lnk} onClick={() => tog('h' + i)}>{abiertas.has('h' + i) ? '▾' : '▸'} {temps.length} temporadas</button>}
+              {c.incluir && <button className="btn-texto" onClick={() => tog('h' + i)}>{abiertas.has('h' + i) ? '▾' : '▸'} {temps.length} temporadas</button>}
               {avisosHoja > 0 && <span style={aviso}>⚠️ {avisosHoja} por revisar</span>}
             </div>
             {c.incluir && abiertas.has('h' + i) && temps.map(t => {
@@ -18241,7 +18110,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
               return (
                 <div key={t} style={{margin:'.35rem 0 0 1rem', fontSize:'.8rem'}}>
                   <div style={{display:'flex', gap:'.5rem', alignItems:'center', flexWrap:'wrap'}}>
-                    <button style={{...lnk, color:'var(--texto)', fontWeight:700}} onClick={() => tog(`${i}|${t}`)}>{abiertas.has(`${i}|${t}`) ? '▾' : '▸'} {t}</button>
+                    <button className="btn-texto" onClick={() => tog(`${i}|${t}`)}>{abiertas.has(`${i}|${t}`) ? '▾' : '▸'} {t}</button>
                     <span style={{color:'var(--texto2)'}}>{x.filas.length} equipos · 🥇 {x.filas.filter(f => f.puesto === 1).map(f => nombreEq(f.clave)).join(' y ') || '—'}</span>
                     {c.tipo === 'torneo' && x.filas.some(f => f.pts === 1) && (
                       <select value={uno[x.kUno] || 8} onChange={e => setUno(u => ({ ...u, [x.kUno]: Number(e.target.value) }))} style={{...inpPalmares, width:'auto', fontSize:'.76rem'}}>
@@ -18275,7 +18144,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
       <datalist id="palmares-nombres-importar">{nombresConocidos.map(n => <option key={n} value={n} />)}</datalist>
 
       <div style={{borderTop:'1px solid var(--gris)', padding:'.45rem 0', fontSize:'.84rem'}}>
-        <button style={{...lnk, fontSize:'.84rem', fontWeight:700, color:'var(--texto)'}} onClick={() => setVerEquipos(v => !v)}>
+        <button className="btn-texto btn-sm" onClick={() => setVerEquipos(v => !v)}>
           {verEquipos ? '▾' : '▸'} Equipos ({Object.keys(equipos).length}{sinEnlazar ? `, ${sinEnlazar} sin enlazar con un equipo actual` : ''})
         </button>
         {verEquipos && <>
@@ -18572,7 +18441,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
         <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap'}}>
           <h2 style={{marginBottom:0}}>Temporadas ({datos.temporadas.length})</h2>
           {datos.temporadas.length > 0 && (
-            <button onClick={borrarTodas} style={{marginLeft:'auto', background:'none', border:'1.5px solid #dc3545', borderRadius:6, color:'#dc3545', cursor:'pointer', fontSize:'.8rem', padding:'.25rem .6rem'}}>
+            <button onClick={borrarTodas} className="btn btn-peligro btn-sm" style={{marginLeft:'auto'}}>
               🗑️ Borrar todas
             </button>
           )}
@@ -18597,14 +18466,14 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
             <div key={t.id} style={{borderTop:'1px solid var(--gris)', padding:'.45rem 0'}}>
               <div style={{display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap'}}>
                 <button onClick={() => setAbierta(abierta === t.id ? null : t.id)}
-                        style={{background:'none', border:'none', cursor:'pointer', fontWeight:700, fontSize:'.92rem', padding:0, color:'var(--texto)'}}>
+                        className="btn-texto" style={{fontSize:'.92rem'}}>
                   {abierta === t.id ? '▾' : '▸'} {t.nombre}
                 </button>
                 <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>{comps.length} {comps.length === 1 ? 'competición' : 'competiciones'} · {t.origen === 'app' ? 'jugada en la app' : 'a mano'}</span>
                 {barraGuardar}
                 <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
-                  <button onClick={() => renombrarTemporada(t)} style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.8rem'}}>Renombrar</button>
-                  <button onClick={() => borrarTemporada(t)} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer', fontSize:'.8rem'}}>Borrar</button>
+                  <button onClick={() => renombrarTemporada(t)} className="btn-texto" style={{fontSize:'.8rem'}}>Renombrar</button>
+                  <button onClick={() => borrarTemporada(t)} className="btn-texto peligro" style={{fontSize:'.8rem'}}>Borrar</button>
                 </span>
               </div>
               {abierta === t.id && (
@@ -18643,10 +18512,10 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                           })()}
                           <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
                             <button onClick={() => { setCompAbiertas(a => new Set(a).add(c.id)); setTablaTemp(x => ({ ...x, [c.id]: tablaEd ? undefined : (c.puntos || { ...(federacion?.palmares_puntos?.[clavePalmares(c)] || {}) }) })); }}
-                                    style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.78rem'}}>
+                                    className="btn-texto" style={{fontSize:'.78rem'}}>
                               Puntos de esta temporada
                             </button>
-                            <button onClick={() => borrarCompeticion(c)} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer', fontSize:'.78rem'}}>Borrar</button>
+                            <button onClick={() => borrarCompeticion(c)} className="btn-texto peligro" style={{fontSize:'.78rem'}}>Borrar</button>
                           </span>
                         </div>
                         {compAbiertas.has(c.id) && <>
@@ -18664,7 +18533,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                                                            onEditar={f => setCambios(x => ({ ...x, [e.id]: f }))}
                                                            onDescartar={() => quitarCambio(e.id)} onCambio={recargar} />)}
                         <button onClick={() => añadirEntrada(c)}
-                                style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.8rem', fontWeight:600, padding:'.25rem 0'}}>+ Equipo</button>
+                                className="btn-texto" style={{fontSize:'.8rem'}}>+ Equipo</button>
                         </>}
                       </div>
                     );
@@ -18683,7 +18552,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                   {rs.map(r => (
                     <div key={r.id} style={{display:'flex', gap:'.4rem', fontSize:'.8rem', padding:'.15rem 0', alignItems:'center'}}>
                       <span style={{flex:1}}>{PALMARES_RECORDS[r.tipo]?.titulo}: <strong>{fmtNumPalmares(r.valor)}</strong> · {r.equipo}{r.detalle ? ` · ${r.detalle}` : ''}</span>
-                      <button onClick={() => borrarRecord(r)} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>
+                      <button onClick={() => borrarRecord(r)} className="btn-texto peligro">✕</button>
                     </div>
                   ))}
                   {recordNuevo?.temporada_id === t.id
@@ -18699,10 +18568,10 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                         <input placeholder="Detalle (J12, 5-0…)" maxLength={120} value={recordNuevo.detalle}
                                onChange={e => setRecordNuevo({ ...recordNuevo, detalle: e.target.value })} style={{...inpPalmares, width:130}} />
                         <button className="btn-ok" style={{padding:'.25rem .7rem', fontSize:'.8rem'}} onClick={guardarRecord}>Añadir</button>
-                        <button onClick={() => setRecordNuevo(null)} style={{background:'none', border:'none', color:'#dc3545', cursor:'pointer'}}>✕</button>
+                        <button onClick={() => setRecordNuevo(null)} className="btn-texto peligro">✕</button>
                       </div>
                     : <button onClick={() => setRecordNuevo({ temporada_id: t.id, tipo: 'mejor_jornada', valor: '', equipo: '', detalle: '' })}
-                              style={{background:'none', border:'none', color:'var(--verde)', cursor:'pointer', fontSize:'.8rem', fontWeight:600, padding:'.25rem 0'}}>+ Récord</button>}
+                              className="btn-texto" style={{fontSize:'.8rem'}}>+ Récord</button>}
                 </div>
               )}
             </div>
@@ -18828,9 +18697,7 @@ function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipa
         <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', margin:'-.25rem 0 .85rem'}}>
           {pestanas.map(([k, l]) => (
             <button key={k} onClick={() => ir([sec[0], k])} aria-pressed={pest === k}
-                    style={{padding:'.28rem .8rem', borderRadius:16, fontSize:'.8rem', cursor:'pointer', fontFamily:'inherit',
-                            fontWeight: pest === k ? 700 : 500, border:`1.5px solid ${pest === k ? 'var(--verde)' : 'var(--borde)'}`,
-                            background: pest === k ? 'var(--verde)' : 'var(--fondo)', color: pest === k ? '#fff' : 'var(--texto)'}}>{l}</button>
+                    className={`chip${pest === k ? ' on' : ''}`}>{l}</button>
           ))}
         </div>
       )}
@@ -19426,7 +19293,7 @@ function PrediccionTorneo({ federacion, compId, fases, grupos, gMiembros, partid
         {pred ? `Calculada el ${new Date(pred.calculada_at).toLocaleString('es-ES', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })} con los puntos de la Liga Fantástica hasta la J${pred.ultima_jornada_fantasy} (${pred.simulaciones.toLocaleString('es-ES')} simulaciones).` : ''}
       </span>
       {isAdmin && <button disabled={calculando} onClick={recalcular}
-        style={{padding:'.28rem .8rem', borderRadius:7, fontSize:'.8rem', cursor:'pointer', border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', color:'var(--texto)'}}>
+        className="btn btn-sec btn-sm">
         {calculando ? 'Calculando…' : pred ? '↻ Recalcular' : '▶ Calcular predicción'}
       </button>}
     </div>
@@ -19755,8 +19622,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
       <div style={{display:'flex',flexWrap:'wrap',gap:'.5rem',marginTop:'.5rem'}}>
         {gruposT.principales.map(c=>(
           <button key={c.id} onClick={()=>setRutaTor([c.id])}
-            style={{padding:'.5rem 1.1rem',borderRadius:8,border:'1.5px solid var(--borde)',
-              background:'var(--fondo-alt)',cursor:'pointer',fontWeight:600,fontSize:'.9rem'}}>
+            className="btn btn-sec">
             {c.nombre}
           </button>
         ))}
@@ -19815,8 +19681,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
     <div>
       <div style={{marginBottom:'.5rem', display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap'}}>
         <button onClick={()=>{setFases([]);setGrupos([]);setPartidos([]);setRutaTor([]);}}
-          style={{padding:'.28rem .7rem',borderRadius:7,border:'1.5px solid var(--borde)',
-            background:'var(--fondo-alt)',cursor:'pointer',fontSize:'.82rem'}}>
+          className="btn btn-sec btn-sm">
           ← Torneos
         </button>
         {isAdmin && <button onClick={() => {
@@ -19909,9 +19774,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
             ...(sheetCuadro.length > 1 ? [{ nombre: 'Cuadro', datos: sheetCuadro }] : []),
           ]);
         }}
-        style={{padding:'.28rem .85rem',borderRadius:7,fontSize:'.82rem',
-                border:'1.5px solid #1d6f42',background:'#e8f5e9',
-                color:'#1d6f42',cursor:'pointer',fontWeight:600}}>
+        className="btn btn-exito-lleno btn-sm">
           ⬇ Excel
         </button>}
         {!cargando && fases.length > 0 && <BotonCopiarWA texto={textoTorneoWA} />}
@@ -19928,9 +19791,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
                           if (id !== compSel) { setFases([]); setGrupos([]); setPartidos([]); setCruces([]); }
                           setRutaTor(vistaT === 'general' || vistaT === 'fases' ? [id] : [id, vistaT]);
                         }}
-                  style={{padding:'.3rem .8rem', borderRadius:16, fontSize:'.8rem', cursor:'pointer', fontWeight: on ? 700 : 500,
-                          border:`1.5px solid ${on ? '#0d6efd' : 'var(--borde)'}`,
-                          background: on ? 'rgba(13,110,253,.10)' : 'var(--fondo-alt)', color:'var(--texto)'}}>
+                  className={`chip${on ? ' on' : ''}`}>
                   {t}
                 </button>
               );
@@ -19941,9 +19802,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
           <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem'}}>
             {[['fases', '🏆 Competición'], ['stats', '📊 Estadísticas'], ['pred', '🔮 Predicción']].map(([k, t]) => (
               <button key={k} onClick={() => setRutaTor(k === 'fases' ? [compSel] : [compSel, k])}
-                style={{padding:'.3rem .8rem', borderRadius:7, fontSize:'.82rem', cursor:'pointer', fontWeight: vistaT === k ? 700 : 500,
-                        border:`1.5px solid ${vistaT === k ? 'var(--verde)' : 'var(--borde)'}`,
-                        background: vistaT === k ? 'rgba(40,167,69,.12)' : 'var(--fondo-alt)', color:'var(--texto)'}}>
+                className={`chip${vistaT === k ? ' on' : ''}`}>
                 {t}
               </button>
             ))}
@@ -20237,11 +20096,7 @@ function LogrosVista({ federacion, participantes }) {
       <div style={{display:'flex', gap:'.4rem', marginBottom:'.75rem'}}>
         {[['tarjetas', '🔲 Tarjetas'], ['tabla', '📋 Tabla']].map(([v, l]) => (
           <button key={v} onClick={() => setVistaLogros(v)}
-                  style={{padding:'.28rem .85rem', borderRadius:20, fontSize:'.82rem',
-                          cursor:'pointer', fontWeight: vistaLogros===v ? 700 : 400,
-                          border: '1.5px solid ' + (vistaLogros===v ? 'var(--verde)' : 'var(--borde)'),
-                          background: vistaLogros===v ? 'var(--verde)' : 'var(--fondo)',
-                          color: vistaLogros===v ? '#fff' : 'var(--texto)'}}>
+                  className={`chip${vistaLogros===v ? ' on' : ''}`}>
             {l}
           </button>
         ))}
@@ -20249,11 +20104,7 @@ function LogrosVista({ federacion, participantes }) {
       <div style={{display:'flex', gap:'.35rem', marginBottom:'.75rem', flexWrap:'wrap'}}>
         {[{ id: 'todos', nombre: 'Todos', icono: '' }, ...gruposLogros(Object.keys(LOGROS_CATALOGO).map(cat => ({ cat })))].map(t => (
           <button key={t.id} onClick={() => setTemaSel(t.id)}
-                  style={{padding:'.22rem .7rem', borderRadius:20, fontSize:'.78rem', cursor:'pointer',
-                          fontWeight: temaSel===t.id ? 700 : 400,
-                          border: '1.5px solid ' + (temaSel===t.id ? 'var(--verde)' : 'var(--borde)'),
-                          background: temaSel===t.id ? 'var(--verde)' : 'var(--fondo)',
-                          color: temaSel===t.id ? '#fff' : 'var(--texto)'}}>
+                  className={`chip${temaSel===t.id ? ' on' : ''}`}>
             {t.icono} {t.nombre}
           </button>
         ))}
@@ -21932,7 +21783,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
         <div style={{display:'flex', justifyContent:'flex-end', gap:'.8rem', marginBottom:'.4rem'}}>
           {[['Desplegar todas', new Set(datos.temporadas.map(t => t.id))], ['Plegar todas', new Set()]].map(([txt, v]) => (
             <button key={txt} onClick={() => setTempAbiertas(v)}
-                    style={{background:'none', border:'none', color:'var(--texto2)', cursor:'pointer', fontSize:'.8rem', fontWeight:600}}>{txt}</button>
+                    className="btn-texto" style={{fontSize:'.8rem'}}>{txt}</button>
           ))}
         </div>
       )}
@@ -23247,8 +23098,7 @@ function EvolucionPosicionesChart({ equipos, jornadas, posiciones }) {
     <div>
       <div style={{display:'flex', justifyContent:'flex-end', marginBottom:'.4rem'}}>
         <button onClick={() => setVistaTabla(v => !v)}
-                style={{padding:'.22rem .6rem', borderRadius:6, fontSize:'.75rem', cursor:'pointer',
-                        border:'1.5px solid var(--borde)', background:'var(--fondo)', color:'var(--texto2)'}}>
+                className="btn btn-sec btn-sm">
           {vistaTabla ? '📈 Ver gráfico' : '📋 Ver como tabla'}
         </button>
       </div>
@@ -24458,9 +24308,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
             { nombre: 'Estadísticas', datos: sheetStats },
           ]);
         }}
-        style={{marginLeft:'auto', padding:'.28rem .85rem', borderRadius:7, fontSize:'.82rem',
-                border:'1.5px solid #1d6f42', background:'#e8f5e9',
-                color:'#1d6f42', cursor:'pointer', fontWeight:600}}>
+        className="btn btn-exito-lleno btn-sm" style={{marginLeft:'auto'}}>
           ⬇ Excel
         </button>}
       </div>
@@ -24473,11 +24321,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                 <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap'}}>
                   {jornadas.map(j => (
                     <button key={j} onClick={() => setJornada(j)}
-                            style={{padding:'.22rem .5rem', borderRadius:6, fontSize:'.75rem',
-                                    cursor:'pointer', border:'1.5px solid var(--borde)',
-                                    background: jornada===j ? 'var(--verde)' : 'var(--fondo)',
-                                    color: jornada===j ? '#fff' : 'var(--texto)',
-                                    fontWeight: jornada===j ? 700 : 400}}>
+                            className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
                       J{j}
                     </button>
                   ))}
@@ -24624,9 +24468,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                 <h2 style={{margin:0}}>Predicción de la clasificación final</h2>
                 {puedeCalcular && (
                   <button onClick={recalcularPrediccionH2H} disabled={calculandoPredH2H || partidos.length === 0}
-                          style={{marginLeft:'auto', background:'var(--verde)', color:'#fff', border:'none',
-                                  padding:'.45rem 1rem', borderRadius:9, fontSize:'.85rem', fontWeight:700,
-                                  cursor: calculandoPredH2H ? 'wait' : 'pointer', opacity: calculandoPredH2H ? .7 : 1}}>
+                          className="btn btn-pri" style={{marginLeft:'auto', opacity: calculandoPredH2H ? .7 : 1}}>
                     {calculandoPredH2H ? 'Calculando…' : '🔄 Recalcular predicción'}
                   </button>
                 )}
@@ -24743,11 +24585,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                                   .map(n => ['ult' + n, 'Últimos ' + n]),
                 ['historial','Por jornada']].map(([k,l]) => (
                 <button key={k} onClick={() => setSubTabClasif(k)}
-                        style={{padding:'.28rem .85rem', borderRadius:20, fontSize:'.82rem',
-                                cursor:'pointer', fontWeight: subTabClasif===k ? 700 : 400,
-                                border: '1.5px solid ' + (subTabClasif===k ? 'var(--verde)' : 'var(--borde)'),
-                                background: subTabClasif===k ? 'var(--verde)' : 'var(--fondo)',
-                                color: subTabClasif===k ? '#fff' : 'var(--texto)'}}>
+                        className={`chip${subTabClasif===k ? ' on' : ''}`}>
                   {l}
                 </button>
               ))}
@@ -24772,11 +24610,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                       <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap'}}>
                         {jornadasJugadas.map(j => (
                           <button key={j} onClick={() => setJornadaHistorial(j)}
-                                  style={{padding:'.22rem .5rem', borderRadius:6, fontSize:'.75rem',
-                                          cursor:'pointer', border:'1.5px solid var(--borde)',
-                                          background: jSel===j ? 'var(--verde)' : 'var(--fondo)',
-                                          color:      jSel===j ? '#fff'         : 'var(--texto)',
-                                          fontWeight: jSel===j ? 700            : 400}}>
+                                  className={`chip chip-xs${jSel===j ? ' on' : ''}`}>
                             J{j}
                           </button>
                         ))}
@@ -26713,15 +26547,9 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                 <span style={{flex:1, fontSize:'.9rem'}}>{CRITERIOS_H2H[crit]}</span>
                 <div style={{display:'flex', gap:'.25rem'}}>
                   <button onClick={() => moverCrit(i, -1)} disabled={i === 0}
-                          style={{padding:'.18rem .42rem', borderRadius:6, fontSize:'.8rem',
-                                  border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                  cursor: i === 0 ? 'default' : 'pointer',
-                                  opacity: i === 0 ? .3 : 1}}>▲</button>
+                          className="btn btn-sec btn-sm" style={{opacity: i === 0 ? .3 : 1}}>▲</button>
                   <button onClick={() => moverCrit(i, 1)} disabled={i === desempateOrden.length - 1}
-                          style={{padding:'.18rem .42rem', borderRadius:6, fontSize:'.8rem',
-                                  border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                  cursor: i === desempateOrden.length - 1 ? 'default' : 'pointer',
-                                  opacity: i === desempateOrden.length - 1 ? .3 : 1}}>▼</button>
+                          className="btn btn-sec btn-sm" style={{opacity: i === desempateOrden.length - 1 ? .3 : 1}}>▼</button>
                 </div>
               </div>
             ))}
@@ -26771,8 +26599,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                     </td>
                     <td style={{padding:'.25rem .4rem'}}>
                       <button onClick={() => setBaremo(b => b.filter((_, j) => j !== i))}
-                              style={{padding:'.15rem .4rem', border:'1.5px solid var(--borde)', borderRadius:5,
-                                      background:'var(--fondo)', cursor:'pointer', fontSize:'.8rem', color:'#dc3545'}}>
+                              className="btn btn-peligro btn-sm">
                         ✕
                       </button>
                     </td>
@@ -26783,13 +26610,11 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
           </div>
           <div style={{display:'flex', gap:'.6rem', marginTop:'.6rem', flexWrap:'wrap', alignItems:'center'}}>
             <button onClick={() => setBaremo(b => [...b, [b[b.length-1]?.[1]+1 ?? 0, b[b.length-1]?.[1]+9 ?? 9, b[b.length-1]?.[2]+1 ?? 0]])}
-                    style={{padding:'.3rem .7rem', border:'1.5px solid var(--borde)', borderRadius:6,
-                            background:'var(--fondo)', cursor:'pointer', fontSize:'.84rem'}}>
+                    className="btn btn-sec btn-sm">
               + Tramo
             </button>
             <button onClick={() => setBaremo(BAREMO_DEFAULT)}
-                    style={{padding:'.3rem .7rem', border:'1.5px solid var(--borde)', borderRadius:6,
-                            background:'var(--fondo)', cursor:'pointer', fontSize:'.84rem'}}>
+                    className="btn btn-sec btn-sm">
               Restaurar por defecto
             </button>
             <button className="btn-ok" onClick={guardarBaremo}>Guardar baremo</button>
@@ -26853,8 +26678,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                                      borderRadius:6, fontSize:'.88rem', textAlign:'center'}} />
                     </label>
                     <button onClick={() => eliminarVueltaExtra(ve)}
-                            style={{padding:'.2rem .55rem', borderRadius:6, border:'1.5px solid #dc3545',
-                                    background:'#fff5f5', color:'#dc3545', cursor:'pointer', fontSize:'.82rem', fontWeight:600}}>
+                            className="btn btn-peligro-lleno btn-sm">
                       Eliminar
                     </button>
                   </div>
@@ -26937,8 +26761,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                 {generando ? 'Generando…' : '⚙ Generar automático'}
               </button>
               <button onClick={iniciarSorteoFisico}
-                      style={{padding:'.45rem 1rem', borderRadius:8, cursor:'pointer', fontWeight:600,
-                              border:'1.5px solid var(--borde)', background:'var(--fondo)', fontSize:'.88rem'}}>
+                      className="btn btn-sec">
                 🎲 Sorteo físico
               </button>
             </div>
@@ -27073,28 +26896,20 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                   {ms.some(m => jornadaConfig[cfgKey(j, m.division_id)]) && (
                     <button onClick={() => calcularDesdeFantasy(j)}
                             disabled={calculando === j}
-                            style={{padding:'.18rem .55rem', borderRadius:6, fontSize:'.75rem',
-                                    border:'1.5px solid #3b82f6', background: 'var(--fondo-med)',
-                                    color:'#1d4ed8', cursor:'pointer', fontWeight:600}}>
+                            className="btn btn-sec btn-sm">
                       {calculando === j ? 'Calculando…' : '⚡ Calcular'}
                     </button>
                   )}
                   <button onClick={() => copiar(j, 'directo', generarPlantillaEnDirecto(j))}
-                          style={{padding:'.18rem .55rem', borderRadius:6, fontSize:'.75rem',
-                                  border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                  cursor:'pointer', fontWeight:600}}>
+                          className="btn btn-sec btn-sm">
                     {copiado?.j === j && copiado?.tipo === 'directo' ? '¡Copiado!' : 'Copiar plantilla En Directo'}
                   </button>
                   <button onClick={() => copiar(j, 'partido', generarPlantillaPartido(j))}
-                          style={{padding:'.18rem .55rem', borderRadius:6, fontSize:'.75rem',
-                                  border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                  cursor:'pointer', fontWeight:600}}>
+                          className="btn btn-sec btn-sm">
                     {copiado?.j === j && copiado?.tipo === 'partido' ? '¡Copiado!' : 'Copiar plantilla Partido'}
                   </button>
                   <button onClick={() => copiar(j, 'resultados', generarPlantillaResultados(j))}
-                          style={{padding:'.18rem .55rem', borderRadius:6, fontSize:'.75rem',
-                                  border:'1.5px solid var(--borde)', background:'var(--fondo)',
-                                  cursor:'pointer', fontWeight:600}}>
+                          className="btn btn-sec btn-sm">
                     {copiado?.j === j && copiado?.tipo === 'resultados' ? '¡Copiado!' : 'Copiar plantilla Resultados'}
                   </button>
                 </div>

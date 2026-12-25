@@ -63,6 +63,8 @@
     .nav-cuenta { display: flex; align-items: center; }
     .btn-cuenta { display: none; }
     .subtabs-vista { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    .avisos-flotantes { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.25rem; z-index: 1900;
+                        width: min(440px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: .4rem; pointer-events: none; }
     .nav-selector { display: flex; align-items: center; gap: .5rem;
                     border-left: 1px solid rgba(255,255,255,.3); padding-left: .75rem; margin-left: .25rem; }
     .nav-selector label { font-size: .8rem; opacity: .85; white-space: nowrap; }
@@ -232,6 +234,7 @@
       .nav-vistas .nv-ico { font-size: 1.2rem; margin: 0; line-height: 1; }
       .nav-vistas .nv-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
       body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+      .avisos-flotantes { bottom: calc(72px + env(safe-area-inset-bottom)); }
       table { font-size: .8rem; }
       th, td { padding: .45rem .5rem; }
       .tabla-jugadores th, .tabla-jugadores td { padding: .35rem .3rem; }
@@ -416,6 +419,97 @@ const _ESCUDO_MAP = Object.fromEntries(
 function _escudoFile(equipo) {
   if (!equipo) return null;
   return _ESCUDO_MAP[_norm(equipo)] || null;
+}
+
+// ── Avisos y confirmaciones propios (en vez de alert/confirm/prompt) ──────
+// avisar(texto, tipo?)                 → aviso flotante que se cierra solo; tipo 'ok' | 'aviso' | 'error'
+//                                         (sin tipo: 'error' si el texto lo parece, si no 'aviso').
+// await confirmar(opciones, texto)     → true/false. opciones: { titulo, boton, cancelar, peligro }.
+// await pedirTexto(opciones)           → texto o null. opciones: { titulo, texto, valor, boton, maxLength }.
+// Los pinta <Dialogos /> (montado junto a App). Sin él, caen en los del navegador.
+const _dialogos = { set: null };
+function avisar(texto, tipo) {
+  const t = String(texto ?? '');
+  const k = tipo || (/^(error|✕)|error al|no se pudo|no fue posible|no se ha podido/i.test(t) ? 'error' : 'aviso');
+  if (!_dialogos.set) { window.alert(t); return; }
+  const id = Date.now() + Math.random();
+  _dialogos.set(l => [...l.filter(d => d.clase !== 'toast' || d.texto !== t), { id, clase: 'toast', texto: t, tipo: k }]);
+  setTimeout(() => _dialogos.set?.(l => l.filter(d => d.id !== id)), k === 'error' ? 7000 : 4500);
+}
+function confirmar(opciones = {}, texto = '') {
+  return new Promise(res => {
+    if (!_dialogos.set) { res(window.confirm(texto)); return; }
+    _dialogos.set(l => [...l, { id: Date.now() + Math.random(), clase: 'confirmar', texto, ...opciones, res }]);
+  });
+}
+function pedirTexto(opciones = {}) {
+  return new Promise(res => {
+    if (!_dialogos.set) { res(window.prompt(opciones.titulo || '', opciones.valor || '')); return; }
+    _dialogos.set(l => [...l, { id: Date.now() + Math.random(), clase: 'texto', ...opciones, res }]);
+  });
+}
+function VentanaDialogo({ d, onFin }) {
+  const [valor, setValor] = useState(d.valor ?? '');
+  const ok = useRef(null), cancelar = useRef(null), entrada = useRef(null);
+  const terminar = si => onFin(d.clase === 'texto' ? (si ? valor : null) : si);
+  useEffect(() => {
+    (d.clase === 'texto' ? entrada : d.peligro ? cancelar : ok).current?.focus();
+    const tecla = e => { if (e.key === 'Escape') { e.preventDefault(); terminar(false); } };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  });
+  return (
+    <div role="presentation" onClick={e => { if (e.target === e.currentTarget) terminar(false); }}
+         style={{position:'fixed', inset:0, background:'rgba(10,26,56,.45)', zIndex:2000, display:'flex', alignItems:'center', justifyContent:'center', padding:'1rem'}}>
+      <div role="dialog" aria-modal="true" aria-labelledby={`dlg-${d.id}`}
+           style={{background:'var(--modal-bg)', borderRadius:12, boxShadow:'0 12px 32px rgba(0,0,0,.3)', width:'100%', maxWidth:420, padding:'1.1rem 1.2rem 1rem'}}>
+        <div id={`dlg-${d.id}`} style={{fontWeight:700, fontSize:'1.02rem', marginBottom:'.5rem', color:'var(--texto)'}}>
+          {d.titulo || (d.clase === 'texto' ? 'Escribe' : 'Confirmar')}
+        </div>
+        {d.texto && <div style={{fontSize:'.88rem', color:'var(--texto)', whiteSpace:'pre-line', lineHeight:1.45, marginBottom:'.9rem'}}>{d.texto}</div>}
+        {d.clase === 'texto' && (
+          <input ref={entrada} value={valor} maxLength={d.maxLength} onChange={e => setValor(e.target.value)}
+                 onKeyDown={e => { if (e.key === 'Enter') terminar(true); }}
+                 style={{width:'100%', padding:'.5rem .6rem', border:'1.5px solid var(--borde)', borderRadius:8, fontSize:'.95rem', marginBottom:'.9rem', fontFamily:'inherit'}} />
+        )}
+        <div style={{display:'flex', justifyContent:'flex-end', gap:'.5rem', flexWrap:'wrap'}}>
+          <button ref={cancelar} className="btn-cancel" onClick={() => terminar(false)}>{d.cancelar || 'Cancelar'}</button>
+          <button ref={ok} className="btn-ok" onClick={() => terminar(true)}
+                  style={d.peligro ? {background:'#dc3545', borderColor:'#dc3545', color:'#fff'} : undefined}>
+            {d.boton || (d.clase === 'texto' ? 'Guardar' : 'Aceptar')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+const ESTILO_AVISO = {
+  ok:    { icono: '✓', fondo: '#e7f6ec', borde: '#2f9e55', texto: '#17683a' },
+  aviso: { icono: '⚠️', fondo: '#fff6e0', borde: '#e0a100', texto: '#7a5600' },
+  error: { icono: '✕', fondo: '#fdeaea', borde: '#dc3545', texto: '#a3212f' },
+};
+function Dialogos() {
+  const [lista, setLista] = useState([]);
+  useEffect(() => { _dialogos.set = setLista; return () => { _dialogos.set = null; }; }, []);
+  const quitar = id => setLista(l => l.filter(d => d.id !== id));
+  const toasts = lista.filter(d => d.clase === 'toast');
+  const modal = lista.find(d => d.clase !== 'toast');
+  return <>
+    {modal && <VentanaDialogo key={modal.id} d={modal} onFin={v => { quitar(modal.id); modal.res(v); }} />}
+    {toasts.length > 0 && (
+      <div className="avisos-flotantes" role="status" aria-live="polite">
+        {toasts.map(t => { const e = ESTILO_AVISO[t.tipo] || ESTILO_AVISO.aviso; return (
+          <div key={t.id} style={{display:'flex', alignItems:'flex-start', gap:'.5rem', background:e.fondo, color:e.texto, borderLeft:`4px solid ${e.borde}`,
+                                  borderRadius:8, padding:'.55rem .6rem .55rem .75rem', boxShadow:'0 4px 14px rgba(0,0,0,.18)', fontSize:'.86rem', lineHeight:1.4, pointerEvents:'auto'}}>
+            <span aria-hidden="true" style={{fontWeight:700}}>{e.icono}</span>
+            <span style={{flex:1, whiteSpace:'pre-line'}}>{t.texto}</span>
+            <button onClick={() => quitar(t.id)} aria-label="Cerrar aviso"
+                    style={{background:'none', border:'none', color:e.texto, cursor:'pointer', fontSize:'.9rem', padding:'0 .2rem', lineHeight:1}}>✕</button>
+          </div>
+        ); })}
+      </div>
+    )}
+  </>;
 }
 
 function Escudo({ equipo, size = ESCUDO_SIZE }) {
@@ -741,7 +835,7 @@ function Plantilla({ participanteId, participanteNombre, federacion, isAdmin, mi
         plantilla_llena:          'La plantilla de jugadores activos ya está al completo.',
         no_autorizado:            'No tienes permiso.',
       };
-      alert(msgs[error.message] || 'Error: ' + error.message);
+      avisar(msgs[error.message] || 'Error: ' + error.message);
       return;
     }
     const nom = jug.posicion === 'POR' ? `Portería ${jug.equipo}` : jug.nombre;
@@ -852,9 +946,9 @@ ${seccionesHtml}
     const liberar = requiereLiberar ? (liberarSel[fp.id] || '') : null;
     if (requiereLiberar && !liberar) {
       if (esPor && porteroActivo)
-        alert(`Ya tienes portería activa (${porteroActivo.equipo}). Selecciona el portero actual como jugador a liberar.`);
+        avisar(`Ya tienes portería activa (${porteroActivo.equipo}). Selecciona el portero actual como jugador a liberar.`);
       else
-        alert(`La plantilla está llena (${maxJug} activos). Selecciona qué jugador liberar primero.`);
+        avisar(`La plantilla está llena (${maxJug} activos). Selecciona qué jugador liberar primero.`);
       return;
     }
     setProcesandoPend(fp.id);
@@ -872,7 +966,7 @@ ${seccionesHtml}
         no_autorizado:                   'No tienes permiso.',
         portero_ya_en_plantilla:         'Ya tienes portero activo. Selecciona el portero actual como jugador a liberar.',
       };
-      alert(msgs[error.message] || 'Error: ' + error.message); return;
+      avisar(msgs[error.message] || 'Error: ' + error.message); return;
     }
     const jug = fp.jugadores;
     const nomEntra = jug?.posicion === 'POR' ? `Portería ${jug?.equipo}` : jug?.nombre;
@@ -898,18 +992,18 @@ ${seccionesHtml}
     if (fp.traspaso_de_id) {
       const pct = federacion?.pct_venta_mercado ?? 100;
       const refund = fmt(Math.round(fp.precio_compra * pct / 100));
-      if (!confirm(`¿Descartar el traspaso de ${nom}?\nSe reembolsará el ${pct}% (${refund}).\nEl jugador volverá a ${fp.origen?.nombre || 'su equipo de origen'} si tiene plaza libre, o quedará libre.`)) return;
+      if (!await confirmar({ titulo: 'Descartar traspaso', boton: 'Descartar', peligro: true }, `¿Descartar el traspaso de ${nom}?\nSe reembolsará el ${pct}% (${refund}).\nEl jugador volverá a ${fp.origen?.nombre || 'su equipo de origen'} si tiene plaza libre, o quedará libre.`)) return;
       setProcesandoPend(fp.id);
       const { data, error } = await sb.rpc('anular_traspaso_pendiente', { p_pendiente_id: fp.id, p_federacion_id: federacion?.id });
       setProcesandoPend(null);
-      if (error || !data?.ok) { alert('Error: ' + (error?.message || data?.error || 'desconocido')); return; }
+      if (error || !data?.ok) { avisar('Error: ' + (error?.message || data?.error || 'desconocido')); return; }
     } else {
       const pct2 = federacion?.pct_venta_mercado ?? 100;
-      if (!confirm(`¿Descartar el fichaje de ${nom}?\nSe reembolsará el ${pct2}% del precio pagado (${fmt(Math.round(fp.precio_compra * pct2 / 100))}).\nPerderás el ${100 - pct2}% restante.`)) return;
+      if (!await confirmar({ titulo: 'Descartar fichaje', boton: 'Descartar', peligro: true }, `¿Descartar el fichaje de ${nom}?\nSe reembolsará el ${pct2}% del precio pagado (${fmt(Math.round(fp.precio_compra * pct2 / 100))}).\nPerderás el ${100 - pct2}% restante.`)) return;
       setProcesandoPend(fp.id);
       const { error } = await sb.rpc('anular_fichaje_pendiente', { p_pendiente_id: fp.id, p_federacion_id: federacion?.id });
       setProcesandoPend(null);
-      if (error) { alert('Error: ' + error.message); return; }
+      if (error) { avisar('Error: ' + error.message); return; }
     }
     cargar();
   };
@@ -927,7 +1021,7 @@ ${seccionesHtml}
     });
 
     if (error) {
-      alert('Error al vender: ' + error.message);
+      avisar('Error al vender: ' + error.message);
     } else {
       const valorVenta = data.valor_venta;
       setPresupuesto((presupuesto || 0) + valorVenta);
@@ -977,7 +1071,7 @@ ${seccionesHtml}
       p_federacion_id:   federacion?.id,
     });
     if (error || !data?.ok) {
-      alert('Error al vender la plantilla: ' + (error?.message || 'desconocido'));
+      avisar('Error al vender la plantilla: ' + (error?.message || 'desconocido'));
       setVendiendoTodo(false);
       return;
     }
@@ -1798,7 +1892,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       ]);
       const todosRows = [...(enPlantilla||[]), ...(enPendiente||[])];
       if (todosRows.some(r => r.participante_id === participanteId)) {
-        alert('Ya tienes a este jugador en tu equipo.');
+        avisar('Ya tienes a este jugador en tu equipo.');
         setModalPuja(null); cargar(); return;
       }
       if (modalPuja.posicion === 'POR') {
@@ -1807,7 +1901,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
           participantes.filter(p => p.division_id === miDiv).map(p => p.id)
         );
         if (todosRows.some(r => divPartIds.has(r.participante_id))) {
-          alert('Este portero ya ha sido fichado por otro equipo de tu división.');
+          avisar('Este portero ya ha sido fichado por otro equipo de tu división.');
           setModalPuja(null); cargar(); return;
         }
       }
@@ -1816,11 +1910,11 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         const isDupl = duplHabilitado &&
           (duplValorMin === 0 || (modalPuja.valor_mercado || 0) >= duplValorMin);
         if (!isDupl) {
-          alert('Este jugador ya ha sido fichado por otro equipo.');
+          avisar('Este jugador ya ha sido fichado por otro equipo.');
           setModalPuja(null); cargar(); return;
         }
         if (totalCount >= duplMax) {
-          alert(`Este jugador ya está en ${totalCount} equipo(s). Máximo permitido: ${duplMax}.`);
+          avisar(`Este jugador ya está en ${totalCount} equipo(s). Máximo permitido: ${duplMax}.`);
           setModalPuja(null); cargar(); return;
         }
       }
@@ -1828,20 +1922,20 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     const cantidad = Math.round(parseFloat(String(cantidadPuja).replace(',', '.')) * 100) / 100 * 1_000_000;
     const minimo   = modalPuja.valor_mercado || 0;
     if (isNaN(cantidad) || cantidad < minimo) {
-      alert(`La puja mínima es ${fmt(minimo)}.`); return;
+      avisar(`La puja mínima es ${fmt(minimo)}.`); return;
     }
     const { data: partData } = await sb.from('participantes')
       .select('presupuesto').eq('id', participanteId).single();
     if (cantidad > (partData?.presupuesto || 0)) {
       const deuda = fmt(cantidad - (partData?.presupuesto || 0));
-      if (!confirm(`Esta puja supera tu presupuesto en ${deuda}.\nSi ganas la subasta entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
+      if (!await confirmar({ titulo: 'Puja por encima del presupuesto', boton: 'Pujar igualmente' }, `Esta puja supera tu presupuesto en ${deuda}.\nSi ganas la subasta entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
     }
     const { error: errPuja } = await sb.from('pujas').upsert(
       { participante_id: participanteId, jugador_id: modalPuja.id,
         cantidad, resuelta: false, ganadora: null },
       { onConflict: 'participante_id,jugador_id' }
     );
-    if (errPuja) { alert('Error al registrar la puja: ' + errPuja.message); return; }
+    if (errPuja) { avisar('Error al registrar la puja: ' + errPuja.message); return; }
     // Una puja solo cambia las pujas: no hace falta recargar el mercado entero
     // (catálogo incluido). El presupuesto no varía hasta el cierre, pero ya se
     // ha leído arriba, así que se aprovecha para mostrarlo actualizado.
@@ -1886,7 +1980,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     const coste = modal.valor_mercado || 0;
     if (coste > presupuestoActual) {
       const deuda = fmt(coste - presupuestoActual);
-      if (!confirm(`Este fichaje supera el presupuesto del equipo en ${deuda}.\nEl equipo entrará en deuda y no podrá puntuar si empieza jornada en negativo.\n¿Continuar?`)) {
+      if (!await confirmar({ titulo: 'Fichaje por encima del presupuesto', boton: 'Fichar igualmente' }, `Este fichaje supera el presupuesto del equipo en ${deuda}.\nEl equipo entrará en deuda y no podrá puntuar si empieza jornada en negativo.\n¿Continuar?`)) {
         setModal(null); return;
       }
     }
@@ -1897,7 +1991,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
 
     const totalCnt = (miPlantilla || []).filter(p => !p.lesionado).length;
     if (totalCnt >= maxJug) {
-      alert(`Tu equipo ya tiene ${maxJug} jugadores (máximo permitido).`);
+      avisar(`Tu equipo ya tiene ${maxJug} jugadores (máximo permitido).`);
       setModal(null);
       return;
     }
@@ -1912,17 +2006,17 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         ]);
         const todosRows = [...(enPl||[]), ...(enPend||[])];
         if (todosRows.some(r => r.participante_id === participanteId)) {
-          alert('Este equipo ya tiene a este jugador en su plantilla.'); setModal(null); return;
+          avisar('Este equipo ya tiene a este jugador en su plantilla.'); setModal(null); return;
         }
         const totalCount = todosRows.length;
         if (totalCount > 0) {
           const isDupl = duplHabilitado &&
             (duplValorMin === 0 || (modal.valor_mercado || 0) >= duplValorMin);
           if (!isDupl) {
-            alert('Este jugador ya está fichado por otro equipo.'); setModal(null); return;
+            avisar('Este jugador ya está fichado por otro equipo.'); setModal(null); return;
           }
           if (totalCount >= duplMax) {
-            alert(`Este jugador ya está en ${totalCount} equipo(s). Máximo: ${duplMax}.`); setModal(null); return;
+            avisar(`Este jugador ya está en ${totalCount} equipo(s). Máximo: ${duplMax}.`); setModal(null); return;
           }
         }
       }
@@ -1931,7 +2025,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     if (modal.posicion === 'POR') {
       // Máximo 1 portero por equipo
       if ((miPlantilla || []).some(p => p.jugadores?.posicion === 'POR')) {
-        alert('Ya tienes un portero en tu equipo.');
+        avisar('Ya tienes un portero en tu equipo.');
         setModal(null);
         return;
       }
@@ -1944,7 +2038,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         return participantes.find(x => x.id === p.participante_id)?.division_id === miDivision;
       });
       if (conflicto) {
-        alert('La portería de este equipo ya está fichada por otro equipo de tu misma división.');
+        avisar('La portería de este equipo ya está fichada por otro equipo de tu misma división.');
         setModal(null);
         return;
       }
@@ -1957,7 +2051,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       p_federacion_id:   federacion?.id,
     });
     if (error || !fichajeData?.ok) {
-      alert('Error al fichar: ' + (error?.message || 'desconocido'));
+      avisar('Error al fichar: ' + (error?.message || 'desconocido'));
     } else {
       if (fichajeData.dec_sust) setSustLesion(prev => Math.max(0, prev - 1));
       onFichaje && onFichaje();
@@ -1981,7 +2075,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     const huecos = TARGET - (miPlantilla || []).filter(p => !p.lesionado).length;
 
     if (huecos <= 0) {
-      alert(`Tu plantilla ya tiene ${maxJug} jugadores activos.`);
+      avisar(`Tu plantilla ya tiene ${maxJug} jugadores activos.`);
       setSorteando(false); setModalSorteo(false); return;
     }
 
@@ -2099,7 +2193,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       for (let i = 0; i < necesarios[pos]; i++) {
         const slotsAfter = huecos - elegidos.length - 1;
         if (!pickOne(pos, slotsAfter)) {
-          alert(`Presupuesto insuficiente para completar la plantilla de ${TARGET} jugadores (falta ${pos}).`);
+          avisar(`Presupuesto insuficiente para completar la plantilla de ${TARGET} jugadores (falta ${pos}).`);
           setSorteando(false); setModalSorteo(false); return;
         }
       }
@@ -2119,7 +2213,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         });
       });
       if (posDisp.length === 0) {
-        alert(`Presupuesto insuficiente para completar la plantilla de ${TARGET} jugadores.`);
+        avisar(`Presupuesto insuficiente para completar la plantilla de ${TARGET} jugadores.`);
         setSorteando(false); setModalSorteo(false); return;
       }
       const pos = posDisp[Math.floor(Math.random() * posDisp.length)];
@@ -2127,7 +2221,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     }
 
     if (elegidos.length < huecos) {
-      alert(`No fue posible completar la plantilla de ${TARGET} jugadores con el presupuesto disponible.`);
+      avisar(`No fue posible completar la plantilla de ${TARGET} jugadores con el presupuesto disponible.`);
       setSorteando(false); setModalSorteo(false); return;
     }
 
@@ -2159,7 +2253,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         return false;
       });
       if (conflictos.length > 0) {
-        alert(
+        avisar(
           `Algunos jugadores han sido fichados por otro equipo mientras preparabas el sorteo:\n` +
           conflictos.map(j => `• ${j.nombre} (${j.equipo})`).join('\n') +
           `\n\nVuelve a intentarlo.`
@@ -2177,7 +2271,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       }))
     );
     if (error) {
-      alert('Error al fichar: ' + error.message);
+      avisar('Error al fichar: ' + error.message);
     } else {
       const gastado = elegidos.reduce((s, j) => s + (j.valor_mercado || 0), 0);
       await sb.from('participantes').update({ presupuesto: presupuestoRestante }).eq('id', participanteId);
@@ -2227,7 +2321,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         no_autorizado:                   'No tienes permisos para esta acción.',
         portero_ya_en_plantilla:         'El equipo ya tiene portero activo. Selecciona el portero actual como jugador a liberar.',
       };
-      alert(msgs[error.message] || 'Error: ' + error.message);
+      avisar(msgs[error.message] || 'Error: ' + error.message);
       return;
     }
     const fp    = todasPendientes.find(p => p.id === fichajeId);
@@ -2246,12 +2340,12 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
   };
 
   const anularFichaje = async (fichajeId) => {
-    if (!confirm('¿Anular este fichaje? El equipo recuperará el presupuesto y el jugador volverá al mercado libre.')) return;
+    if (!await confirmar({ titulo: 'Anular fichaje', boton: 'Anular fichaje', peligro: true }, '¿Anular este fichaje? El equipo recuperará el presupuesto y el jugador volverá al mercado libre.')) return;
     const { error } = await sb.rpc('anular_fichaje_pendiente', {
       p_pendiente_id:  fichajeId,
       p_federacion_id: federacion?.id,
     });
-    if (error) { alert('Error al anular: ' + error.message); return; }
+    if (error) { avisar('Error al anular: ' + error.message); return; }
     cargar();
   };
 
@@ -6902,7 +6996,7 @@ function renderMd(text) {
 }
 
 function descargarExcel(nombreArchivo, hojas) {
-  if (!window.XLSX) { alert('La librería de Excel aún no ha cargado. Intenta de nuevo en un momento.'); return; }
+  if (!window.XLSX) { avisar('La librería de Excel aún no ha cargado. Intenta de nuevo en un momento.'); return; }
   const wb = XLSX.utils.book_new();
   hojas.forEach(({ nombre, datos }) => {
     const ws = XLSX.utils.aoa_to_sheet(datos);
@@ -6990,7 +7084,7 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
   };
 
   const eliminar = async (id) => {
-    if (!confirm('¿Eliminar este bloque?')) return;
+    if (!await confirmar({ titulo: 'Eliminar bloque', boton: 'Eliminar', peligro: true }, '¿Eliminar este bloque?')) return;
     await sb.from('federation_info_blocks').delete().eq('id', id);
     cargar();
   };
@@ -8362,9 +8456,9 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
 
   const setJugadorEstado = (id, op) => {
     if (!puedeEditar(id)) return;
-    if (lesionadosSet.has(id) && (op === 'T' || op === 'S')) { alert('No puedes alinear a un jugador lesionado.'); return; }
+    if (lesionadosSet.has(id) && (op === 'T' || op === 'S')) { avisar('No puedes alinear a un jugador lesionado.'); return; }
     const prev = estado[id];
-    if (op === 'T' && nT >= 11 && prev !== 'T') { alert('Ya tienes 11 titulares.'); return; }
+    if (op === 'T' && nT >= 11 && prev !== 'T') { avisar('Ya tienes 11 titulares.'); return; }
     setEstado(e => ({ ...e, [id]: op }));
     if (prev === 'T' && op !== 'T') {
       setPosicionUsada(p => { const n = {...p}; delete n[id]; return n; });
@@ -8431,7 +8525,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
     const { error } = nuevo
       ? await sb.from('capitanes').upsert({ federacion_id: federacionId, participante_id: participanteId, jornada, jugador_id: nuevo }, { onConflict: 'participante_id,jornada' })
       : await sb.from('capitanes').delete().eq('participante_id', participanteId).eq('jornada', jornada);
-    if (error) { setCapitanId(antes); alert(textoErrorAlineacion(error)); }
+    if (error) { setCapitanId(antes); avisar(textoErrorAlineacion(error)); }
   };
 
   const toggleComodin = async (tipo) => {
@@ -8439,20 +8533,20 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
     if (comodinJornada === tipo) {
       // Desactivar
       const { error } = await sb.from('comodines_usados').delete().eq('participante_id', participanteId).eq('jornada', jornada).eq('tipo', tipo);
-      if (error) { alert(textoErrorAlineacion(error)); return; }
+      if (error) { avisar(textoErrorAlineacion(error)); return; }
       setComodinJornada(null);
     } else {
       // Activar: comprobar max uses
       const max = tipo === 'capitan' ? (federacion?.max_comodin_capitan ?? null) : (federacion?.max_comodin_banquillo ?? null);
       const used = tipo === 'capitan' ? comodinesUsados.capitan : comodinesUsados.banquillo;
-      if (max !== null && used >= max) { alert(`Has usado este comodín el máximo de veces permitido (${max}).`); return; }
+      if (max !== null && used >= max) { avisar(`Has usado este comodín el máximo de veces permitido (${max}).`); return; }
       // Verificar que no haya otro comodín activo en esta jornada
       if (comodinJornada && comodinJornada !== tipo) {
-        alert('No puedes usar dos comodines en la misma jornada. Desactiva el actual primero.');
+        avisar('No puedes usar dos comodines en la misma jornada. Desactiva el actual primero.');
         return;
       }
       const { error } = await sb.from('comodines_usados').insert({ federacion_id: federacionId, participante_id: participanteId, jornada, tipo });
-      if (error) { alert(textoErrorAlineacion(error)); return; }
+      if (error) { avisar(textoErrorAlineacion(error)); return; }
       setComodinJornada(tipo);
     }
   };
@@ -8466,7 +8560,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
     const pors   = mezclar(disponibles.filter(j => j.posicion === 'POR'));
     const campos = mezclar(disponibles.filter(j => j.posicion !== 'POR'));
     if (pors.length === 0 || campos.length < 10) {
-      alert('No hay suficientes jugadores disponibles para generar una alineación.');
+      avisar('No hay suficientes jugadores disponibles para generar una alineación.');
       return;
     }
     const FORMS = [[4,4,2],[4,3,3],[4,5,1],[3,5,2],[3,4,3],[5,3,2],[5,4,1],[4,2,4],[3,3,4],[3,6,1],[5,2,3]];
@@ -8484,7 +8578,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
         resultado = { titulares: diez, asignados };
       }
     }
-    if (!resultado) { alert('No se pudo generar una formación válida. Inténtalo de nuevo.'); return; }
+    if (!resultado) { avisar('No se pudo generar una formación válida. Inténtalo de nuevo.'); return; }
     const { titulares, asignados } = resultado;
     const titIds = new Set(titulares.map(j => j.id));
     const porElegido = pors[0];
@@ -8514,7 +8608,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
     ];
     const errAle = await guardarFilasAlineacion(participanteId, jornada, registros);
     setGuardando(false);
-    if (errAle) { alert('Error al guardar: ' + errAle); return; }
+    if (errAle) { avisar('Error al guardar: ' + errAle); return; }
     setHeredadaDe(null);
     setMsg('✓ Alineación aleatoria guardada');
     setTimeout(() => setMsg(''), 3000);
@@ -8524,7 +8618,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
   const guardar = async () => {
     if ((bloqueado && !hayAplazados) || !sb) return;
     if (nT === 11 && !formValida) {
-      alert(`Formación ${formStr} no válida.\nFormaciones permitidas: ${FORMACIONES.map(f => f.join('-')).join(', ')}`);
+      avisar(`Formación ${formStr} no válida.\nFormaciones permitidas: ${FORMACIONES.map(f => f.join('-')).join(', ')}`);
       return;
     }
     setGuardando(true);
@@ -8539,7 +8633,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
       }));
     const errGuardar = await guardarFilasAlineacion(participanteId, jornada, registros);
     setGuardando(false);
-    if (errGuardar) { alert('Error al guardar: ' + errGuardar); return; }
+    if (errGuardar) { avisar('Error al guardar: ' + errGuardar); return; }
     setHeredadaDe(null);
     setMsg('✓ Alineación guardada');
     setTimeout(() => setMsg(''), 3000);
@@ -11066,7 +11160,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
       .select('presupuesto').eq('id', miParticipanteId).single();
     if (cant > (partData?.presupuesto || 0)) {
       const deuda = fmt(cant - (partData?.presupuesto || 0));
-      if (!confirm(`Esta oferta supera tu presupuesto en ${deuda}.\nSi es aceptada entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
+      if (!await confirmar({ titulo: 'Oferta por encima del presupuesto', boton: 'Enviar igualmente' }, `Esta oferta supera tu presupuesto en ${deuda}.\nSi es aceptada entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
     }
     setProcesando(editModal.id);
     const { error } = await sb.from('ofertas_jugadores')
@@ -11079,14 +11173,14 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
   };
 
   const retirar = async (id) => {
-    if (!window.confirm('¿Retirar esta oferta?')) return;
+    if (!await confirmar({ titulo: 'Retirar oferta', boton: 'Retirar', peligro: true }, '¿Retirar esta oferta?')) return;
     const { error } = await sb.from('ofertas_jugadores').delete().eq('id', id);
     if (error) { setMsg('Error al retirar: ' + error.message); return; }
     cargar();
   };
 
   const cancelarPuja = async (pujaId) => {
-    if (!window.confirm('¿Retirar esta puja?')) return;
+    if (!await confirmar({ titulo: 'Retirar puja', boton: 'Retirar', peligro: true }, '¿Retirar esta puja?')) return;
     const { error } = await sb.from('pujas').delete().eq('id', pujaId);
     if (error) { setMsg('Error al retirar la puja: ' + error.message); return; }
     cargar();
@@ -11102,7 +11196,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
       .select('presupuesto').eq('id', miParticipanteId).single();
     if (cant > (partData?.presupuesto || 0)) {
       const deuda = fmt(cant - (partData?.presupuesto || 0));
-      if (!confirm(`Esta puja supera tu presupuesto en ${deuda}.\nSi ganas la subasta entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
+      if (!await confirmar({ titulo: 'Puja por encima del presupuesto', boton: 'Pujar igualmente' }, `Esta puja supera tu presupuesto en ${deuda}.\nSi ganas la subasta entrarás en deuda y no podrás puntuar en la siguiente jornada.\n¿Continuar?`)) return;
     }
     const { error } = await sb.from('pujas').update({ cantidad: cant }).eq('id', editPuja.id);
     if (error) { setMsg('Error al actualizar la puja: ' + error.message); return; }
@@ -11954,9 +12048,9 @@ function Cesiones({ federacion, miParticipanteId, miNombre }) {
   };
 
   const cancelar = async (id) => {
-    if (!confirm('¿Cancelar esta solicitud?')) return;
+    if (!await confirmar({ titulo: 'Cancelar solicitud de cesión', boton: 'Cancelar solicitud', cancelar: 'Volver', peligro: true }, '¿Cancelar esta solicitud?')) return;
     const { error } = await sb.from('cesiones').delete().eq('id', id);
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     cargar();
   };
 
@@ -27208,7 +27302,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+ReactDOM.createRoot(document.getElementById('root')).render(<><App /><Dialogos /></>);
 </script>
 <script>
   if ('serviceWorker' in navigator) {

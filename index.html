@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Fantasy LaLiga</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#0f2044" />
@@ -56,6 +56,13 @@
                  color: #fff; padding: .28rem .65rem; border-radius: 20px;
                  cursor: pointer; font-size: .76rem; transition: background .15s; }
     nav button:hover, nav button.active { background: rgba(255,255,255,.2); border-color: #fff; }
+    /* Vistas principales: en escritorio, botones en la barra; en móvil, barra fija abajo */
+    .nav-vistas { display: flex; flex-wrap: wrap; gap: .25rem; }
+    .nav-vistas button { position: relative; }
+    .nav-vistas .nv-ico { margin-right: .25rem; }
+    .nav-cuenta { display: flex; align-items: center; }
+    .btn-cuenta { display: none; }
+    .subtabs-vista { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
     .nav-selector { display: flex; align-items: center; gap: .5rem;
                     border-left: 1px solid rgba(255,255,255,.3); padding-left: .75rem; margin-left: .25rem; }
     .nav-selector label { font-size: .8rem; opacity: .85; white-space: nowrap; }
@@ -201,14 +208,30 @@
     @media (max-width: 640px) {
       main { padding: 0 .6rem; margin: 1rem auto; }
       .card { padding: 1rem .85rem; }
-      nav { padding: .5rem .75rem; }
-      nav h1 { flex-basis: 100%; font-size: 1rem; padding: .25rem 0 .5rem; }
+      nav { padding: .35rem .75rem; min-height: 48px; flex-wrap: nowrap; }
+      nav h1 { flex: 1; min-width: 0; font-size: 1rem; padding: .25rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* Cabecera compacta: la cuenta va en un menú desplegable */
+      .btn-cuenta { display: inline-flex; align-items: center; gap: .3rem; font-size: .9rem !important; padding: .3rem .7rem !important; }
+      .nav-cuenta { display: none; }
+      .nav-cuenta.abierta { display: flex; flex-direction: column; align-items: stretch; gap: .5rem;
+                            position: absolute; top: 100%; left: 0; right: 0; background: #0f2044;
+                            padding: .6rem .9rem .8rem; box-shadow: 0 6px 14px rgba(0,0,0,.3); }
       .nav-selector, .nav-user {
-        flex-basis: 100%; justify-content: space-between;
+        justify-content: space-between;
         border-left: none; margin-left: 0; padding-left: 0;
-        margin-top: .35rem; padding-top: .5rem;
-        border-top: 1px solid rgba(255,255,255,.25);
+        padding-top: .5rem; border-top: 1px solid rgba(255,255,255,.25);
       }
+      /* Barra de vistas fija abajo: icono + nombre */
+      .nav-vistas { position: fixed; left: 0; right: 0; bottom: 0; flex-wrap: nowrap; gap: 0;
+                    background: #0f2044; box-shadow: 0 -2px 8px rgba(0,0,0,.25);
+                    padding: .25rem .2rem calc(.25rem + env(safe-area-inset-bottom)); }
+      .nav-vistas button { flex: 1 1 0; min-width: 0; border: none; border-radius: 10px;
+                           display: flex; flex-direction: column; align-items: center; gap: .1rem;
+                           padding: .3rem .1rem; font-size: .64rem; line-height: 1.1; opacity: .75; }
+      .nav-vistas button.active { opacity: 1; font-weight: 700; }
+      .nav-vistas .nv-ico { font-size: 1.2rem; margin: 0; line-height: 1; }
+      .nav-vistas .nv-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+      body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
       table { font-size: .8rem; }
       th, td { padding: .45rem .5rem; }
       .tabla-jugadores th, .tabla-jugadores td { padding: .35rem .3rem; }
@@ -7181,8 +7204,12 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
   );
 }
 
-function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId, mensajesHabilitados = true, onBadgeChange, refreshKey = 0 }) {
-  const [tab, setTab]          = useState('anuncios');
+function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId, mensajesHabilitados = true, onBadgeChange, refreshKey = 0,
+                  ayuda = null, tabAyuda = false, onTabAyuda }) {
+  const [tabPropia, setTabPropia] = useState('anuncios');
+  // La pestaña Ayuda va en la URL (#Ayuda): la decide App.
+  const tab = tabAyuda && ayuda ? 'ayuda' : tabPropia === 'ayuda' ? 'anuncios' : tabPropia;
+  const setTab = t => { if (t !== 'ayuda') setTabPropia(t); onTabAyuda?.(t === 'ayuda'); };
   const [anuncios, setAnuncios] = useState(null);
   const [pagina, setPagina]    = useState(0);
   const POR_PAG = 20;
@@ -7376,7 +7403,11 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                 onClick={() => setTab('anuncios')}>Anuncios</button>
         <button className={`tab ${tab==='info'?'active':''}`}
                 onClick={() => setTab('info')}>Información</button>
+        {ayuda && <button className={`tab ${tab==='ayuda'?'active':''}`}
+                onClick={() => setTab('ayuda')}>❔ Ayuda</button>}
       </div>
+
+      {tab === 'ayuda' && ayuda}
 
       {tab === 'info' && (
         <FederacionInfo federacionId={federacionId} isAdmin={isAdmin} isModerador={isModerador} />
@@ -22418,6 +22449,7 @@ function App() {
   const hashInicial  = decodeURIComponent(window.location.hash.slice(1));
   const [vista, setVista] = useState(VALID_VISTAS.includes(hashInicial) ? hashInicial : 'Tablón');
   const navegarA = v => { setVista(v); window.location.hash = encodeURIComponent(v); };
+  const [menuCuenta, setMenuCuenta] = useState(false);   // menú de cuenta (móvil)
   const [participantes, setParticipantes]   = useState([]);
   const [participanteId, setParticipanteId] = useState('');
   const [federacion, setFederacion]         = useState(null);
@@ -22638,8 +22670,13 @@ function App() {
 
   const isAdmin     = federacion?.admin_user_id === authUser?.id;
   const isModerador = !isAdmin && !!session?.es_moderador;
-  const VISTAS      = ['Tablón', 'Mi Plantilla', 'Alineación', 'Mercado', 'Equipos', 'Competiciones', 'Ayuda',
+  // Barra de navegación: 6 vistas. "Mi Plantilla" es una pestaña de Alineación y
+  // "Ayuda" una del Tablón (siguen en la URL: #Mi%20Plantilla, #Ayuda).
+  const VISTAS      = ['Tablón', 'Alineación', 'Mercado', 'Competiciones', 'Equipos',
                        ...(isAdmin || isModerador ? ['Admin'] : [])];
+  const ETIQUETA_VISTA = { 'Tablón': ['📰', 'Tablón'], 'Alineación': ['📋', 'Alineación'], 'Mercado': ['💰', 'Mercado'],
+                           'Competiciones': ['🏆', 'Torneos'], 'Equipos': ['👥', 'Equipos'], 'Admin': ['⚙️', 'Admin'] };
+  const vistaNav    = vista === 'Mi Plantilla' ? 'Alineación' : vista === 'Ayuda' ? 'Tablón' : vista;
   const participanteActual = participantes.find(p => p.id === participanteId);
 
   return (
@@ -22648,10 +22685,11 @@ function App() {
         <h1>
           {federacion?.nombre || 'Fantasy LaLiga'}
         </h1>
+        <div className="nav-vistas">
         {VISTAS.map(v => (
-          <button key={v} className={vista === v ? 'active' : ''} onClick={() => navegarA(v)}
-                  style={{position:'relative'}}>
-            {v}
+          <button key={v} className={vistaNav === v ? 'active' : ''} aria-current={vistaNav === v ? 'page' : undefined}
+                  onClick={() => { setMenuCuenta(false); navegarA(v); }}>
+            <span className="nv-ico" aria-hidden="true">{ETIQUETA_VISTA[v][0]}</span><span className="nv-txt">{ETIQUETA_VISTA[v][1]}</span>
             {v === 'Tablón' && tablonBadge > 0 && (
               <span style={{
                 position:'absolute', top:2, right:2,
@@ -22674,7 +22712,12 @@ function App() {
             )}
           </button>
         ))}
+        </div>
 
+        <button className="btn-cuenta" onClick={() => setMenuCuenta(m => !m)} aria-expanded={menuCuenta} aria-label="Cuenta y equipo">
+          👤 <span aria-hidden="true" style={{fontSize:'.7rem'}}>{menuCuenta ? '▲' : '▼'}</span>
+        </button>
+        <div className={`nav-cuenta ${menuCuenta ? 'abierta' : ''}`}>
         {participantes.length > 0 && (
           (isAdmin || isModerador)
             ? <div className="nav-selector">
@@ -22702,6 +22745,7 @@ function App() {
           )}
           <button className="btn-logout" onClick={handleLogout}>Salir</button>
         </div>
+        </div>
       </nav>
 
       {esDemo && (
@@ -22711,6 +22755,12 @@ function App() {
       )}
 
       <main>
+        {(vista === 'Alineación' || vista === 'Mi Plantilla') && (
+          <div className="subtabs-vista">
+            <button className={`tab ${vista === 'Alineación' ? 'active' : ''}`} onClick={() => navegarA('Alineación')}>📋 Alineación</button>
+            <button className={`tab ${vista === 'Mi Plantilla' ? 'active' : ''}`} onClick={() => navegarA('Mi Plantilla')}>👕 Plantilla</button>
+          </div>
+        )}
         {vista === 'Mi Plantilla' && (
           <Plantilla participanteId={participanteId}
                      participanteNombre={participanteActual?.nombre}
@@ -22755,11 +22805,11 @@ function App() {
           <Competiciones federacion={federacion} participantes={participantes} isAdmin={isAdmin}
                          miParticipanteId={session?.participante_id} />
         )}
-        {vista === 'Ayuda' && (
-          <Ayuda isAdmin={isAdmin} maxJugadores={federacion?.max_jugadores ?? 14} pctVenta={federacion?.pct_venta_mercado ?? 100} />
-        )}
-        {vista === 'Tablón' && (
+
+        {(vista === 'Tablón' || vista === 'Ayuda') && (
           <Tablon federacionId={federacion?.id} isAdmin={isAdmin} isModerador={isModerador}
+                  ayuda={<Ayuda isAdmin={isAdmin} maxJugadores={federacion?.max_jugadores ?? 14} pctVenta={federacion?.pct_venta_mercado ?? 100} />}
+                  tabAyuda={vista === 'Ayuda'} onTabAyuda={a => { if (a !== (vista === 'Ayuda')) navegarA(a ? 'Ayuda' : 'Tablón'); }}
                   miNombre={participantes.find(p => p.id === session?.participante_id)?.nombre}
                   miParticipanteId={session?.participante_id}
                   mensajesHabilitados={federacion?.mensajes_tablon_habilitados ?? true}

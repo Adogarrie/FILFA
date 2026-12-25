@@ -61,7 +61,7 @@
     .nav-vistas button { position: relative; }
     .nav-vistas .nv-ico { margin-right: .25rem; }
     .nav-cuenta { display: flex; align-items: center; }
-    .btn-cuenta { display: none; }
+    .btn-cuenta, .btn-fed-movil { display: none; }
     .subtabs-vista { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
     .avisos-flotantes { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.25rem; z-index: 1900;
                         width: min(440px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: .4rem; pointer-events: none; }
@@ -213,16 +213,25 @@
       nav { padding: .35rem .75rem; min-height: 48px; flex-wrap: nowrap; }
       nav h1 { flex: 1; min-width: 0; font-size: 1rem; padding: .25rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       /* Cabecera compacta: la cuenta va en un menú desplegable */
-      .btn-cuenta { display: inline-flex; align-items: center; gap: .3rem; font-size: .9rem !important; padding: .3rem .7rem !important; }
+      /* Cabecera compacta: nombre | Federaciones | menú (equipo, rol, Salir) */
+      nav { gap: .4rem; min-height: 44px; padding: .25rem .6rem; }
+      .btn-fed-movil { display: inline-flex; align-items: center; gap: .25rem; flex: none;
+                       padding: .22rem .6rem !important; font-size: .74rem !important; }
+      .btn-cuenta { display: inline-flex; align-items: center; gap: .2rem; flex: none;
+                    font-size: .8rem !important; padding: .22rem .5rem !important; }
       .nav-cuenta { display: none; }
-      .nav-cuenta.abierta { display: flex; flex-direction: column; align-items: stretch; gap: .5rem;
-                            position: absolute; top: 100%; left: 0; right: 0; background: #0f2044;
-                            padding: .6rem .9rem .8rem; box-shadow: 0 6px 14px rgba(0,0,0,.3); }
+      .nav-cuenta.abierta { display: flex; flex-direction: column; align-items: stretch; gap: .45rem;
+                            position: absolute; top: 100%; right: .4rem; left: auto; z-index: 50;
+                            min-width: 220px; max-width: calc(100vw - .8rem); background: #0f2044;
+                            border-radius: 0 0 10px 10px; padding: .55rem .75rem .65rem;
+                            box-shadow: 0 6px 14px rgba(0,0,0,.3); font-size: .8rem; }
+      .nav-cuenta .fed-escritorio { display: none; }
       .nav-selector, .nav-user {
-        justify-content: space-between;
+        justify-content: space-between; gap: .5rem;
         border-left: none; margin-left: 0; padding-left: 0;
-        padding-top: .5rem; border-top: 1px solid rgba(255,255,255,.25);
       }
+      .nav-user { padding-top: .45rem; border-top: 1px solid rgba(255,255,255,.25); }
+      .nav-selector select { max-width: 9.5rem; font-size: .8rem; }
       /* Barra de vistas fija abajo: icono + nombre */
       .nav-vistas { position: fixed; left: 0; right: 0; bottom: 0; flex-wrap: nowrap; gap: 0;
                     background: #0f2044; box-shadow: 0 -2px 8px rgba(0,0,0,.25);
@@ -22832,8 +22841,14 @@ function App() {
         ))}
         </div>
 
+        {(misParticipantes.length > 0 || adminFeds.length > 0) && (
+          <button className="btn-logout btn-fed-movil" title="Cambiar de federación"
+                  onClick={() => { setMenuCuenta(false); setFederacion(null); setSession(s => ({...s, participante_id: null})); }}>
+            ⇄ Federaciones
+          </button>
+        )}
         <button className="btn-cuenta" onClick={() => setMenuCuenta(m => !m)} aria-expanded={menuCuenta} aria-label="Cuenta y equipo">
-          👤 <span aria-hidden="true" style={{fontSize:'.7rem'}}>{menuCuenta ? '▲' : '▼'}</span>
+          👤 <span aria-hidden="true" style={{fontSize:'.6rem'}}>{menuCuenta ? '▲' : '▼'}</span>
         </button>
         <div className={`nav-cuenta ${menuCuenta ? 'abierta' : ''}`}>
         {participantes.length > 0 && (
@@ -22855,7 +22870,7 @@ function App() {
         <div className="nav-user">
           <span>{isAdmin ? '⚙ Admin' : isModerador ? '⚙ Mod' : session.email}</span>
           {(misParticipantes.length > 0 || adminFeds.length > 0) && (
-            <button className="btn-logout"
+            <button className="btn-logout fed-escritorio"
                     onClick={() => { setFederacion(null); setSession(s => ({...s, participante_id: null})); }}
                     title="Cambiar de federación">
               Federaciones

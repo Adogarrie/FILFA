@@ -21921,6 +21921,13 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
             Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.
             {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : modoHist === 'mapa' ? ' Cada columna es una temporada.' : ''}
           </p>
+          {modoHist === 'tabla' && (
+            <div style={{display:'flex', gap:'.9rem', flexWrap:'wrap', fontSize:'.76rem', color:'var(--texto2)', marginBottom:'.5rem'}}>
+              <span><span aria-hidden="true" style={{display:'inline-block', width:12, height:12, borderRadius:3, background:'rgba(47,158,85,.25)', border:'1px solid rgba(47,158,85,.5)', verticalAlign:'-2px', marginRight:4}} />En la liga actualmente</span>
+              <span>† Ya no está en la liga</span>
+              <span>Media = puntos por temporada jugada</span>
+            </div>
+          )}
           {sinPuntos && <div className="empty" style={{marginBottom:'.6rem'}}>El admin todavía no ha asignado puntos a los puestos del palmarés.</div>}
           {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
           {modoHist === 'evolucion' && <EvolucionPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
@@ -21931,7 +21938,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
                   <th style={num}>#</th><th>Equipo</th><th style={num}>Puntos</th>
                   <th style={num} title="Títulos (1º o campeón)">🏆</th>
                   <th style={num} title="Temporadas en el palmarés">Temp.</th>
-                  <th className="solo-escritorio" style={num} title="Puntos por temporada">Media</th>
+                  <th style={num} title="Puntos medios por temporada">Media</th>
                 </tr>
               </thead>
               <tbody>
@@ -21940,13 +21947,14 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
                   return (
                     <React.Fragment key={eq.clave}>
                       <tr onClick={() => setAbierto(abierto === eq.clave ? null : eq.clave)}
-                          style={{cursor:'pointer', fontWeight: eq.participante_id && eq.participante_id === miParticipanteId ? 700 : undefined}}>
+                          style={{cursor:'pointer', fontWeight: eq.participante_id && eq.participante_id === miParticipanteId ? 700 : undefined,
+                                  background: eq.participante_id ? 'rgba(47,158,85,.12)' : undefined}}>
                         <td style={num}>{rk ?? ''}</td>
                         <td>{eq.nombre}{!eq.participante_id && <span style={{fontSize:'.72rem', color:'var(--texto2)'}} title="Ya no está en la liga"> †</span>}</td>
                         <td style={{...num, fontWeight:700}}>{fmtNumPalmares(eq.puntos)}</td>
                         <td style={num}>{eq.titulos || ''}</td>
                         <td style={num}>{eq.nTemporadas}</td>
-                        <td className="solo-escritorio" style={num}>{fmtNumPalmares(eq.puntos / (eq.nTemporadas || 1))}</td>
+                        <td style={num}>{fmtNumPalmares(eq.puntos / (eq.nTemporadas || 1))}</td>
                       </tr>
                       {abierto === eq.clave && (
                         <tr><td colSpan={6} style={{background:'var(--fondo-sub)'}}>

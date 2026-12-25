@@ -1218,7 +1218,7 @@ ${seccionesHtml}
           <div style={{background:'#fff3cd', color:'#856404', padding:'.5rem .85rem',
                        borderRadius:8, fontSize:'.85rem', marginBottom:'1rem',
                        border:'1px solid #ffc107'}}>
-            La venta de jugadores está deshabilitada. El administrador debe activarla en Admin → Mercado.
+            La venta de jugadores está deshabilitada. El administrador debe activarla en Admin → ⚙️ Liga → Ajustes Generales.
             {lista.some(j => j.lesionado) && <> Los jugadores lesionados pueden venderse igualmente.</>}
           </div>
         )}
@@ -2526,7 +2526,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
           <div style={{background:'#fff3cd', color:'#856404', padding:'.5rem .85rem',
                        borderRadius:8, fontSize:'.85rem', marginBottom:'1rem',
                        border:'1px solid #ffc107'}}>
-            El mercado está cerrado. El administrador debe activarlo en Admin → Mercado.
+            El mercado está cerrado. El administrador debe activarlo en Admin → ⚙️ Liga → Ajustes Generales.
           </div>
         )}
         {!isActingAsAdmin && participanteId && presupuesto !== null && comprometido > 0 && (
@@ -5328,7 +5328,7 @@ function SincronizarLaLiga({ cat, todos, vinc, sugeridos, actorNombre, onAplicad
       {prop.sinEquipo.length > 0 && (
         <p style={{fontSize:'.78rem', color:'#b45309', marginBottom:0, marginTop:'1rem'}}>
           ⚠️ Se han ido a un club sin emparejar en el paso 1 ({prop.sinEquipo.length}): {prop.sinEquipo.map(x => x.j.nombre).join(', ')}.
-          Si es un club nuevo en LaLiga, crea antes su Portería en Admin → Jugadores y emparéjalo.
+          Si es un club nuevo en LaLiga, crea antes su Portería en Admin → 💰 Mercado → Jugadores y emparéjalo.
         </p>
       )}
     </div>
@@ -12813,56 +12813,6 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
   );
 }
 
-function AdminPtsGroup({ participantes, federacion, actorNombre, isModerador }) {
-  const [rutaSub, setRutaSub] = useRuta('Admin', ['ptsjug']);   // #Admin/ptsjug/<subpestaña>
-  const sub = ['nojugo'].includes(rutaSub[0]) ? rutaSub[0] : 'pts';
-  const setSub = k => setRutaSub(k === 'pts' ? [] : [k]);
-  return (
-    <div>
-      <div className="tabs" style={{marginBottom:'.5rem'}}>
-        <button className={`tab ${sub==='pts'?'active':''}`} onClick={() => setSub('pts')}>Pts Jugadores</button>
-        <button className={`tab ${sub==='nojugo'?'active':''}`} onClick={() => setSub('nojugo')}>No Jugaron</button>
-      </div>
-      {sub === 'pts'    && <AdminPtsJugadores participantes={participantes} federacion={federacion} actorNombre={actorNombre} isModerador={isModerador} />}
-      {sub === 'nojugo' && <AdminNoJugo federacion={federacion} participantes={participantes} actorNombre={actorNombre} />}
-    </div>
-  );
-}
-
-function AdminAjustesGroup({ federacion, onFederacionUpdate, actorNombre }) {
-  const [rutaSub, setRutaSub] = useRuta('Admin', ['ajustes']);   // #Admin/ajustes/<subpestaña>
-  const sub = ['cierres'].includes(rutaSub[0]) ? rutaSub[0] : 'general';
-  const setSub = k => setRutaSub(k === 'general' ? [] : [k]);
-  return (
-    <div>
-      <div className="tabs" style={{marginBottom:'.5rem'}}>
-        <button className={`tab ${sub==='general'?'active':''}`} onClick={() => setSub('general')}>Ajustes Generales</button>
-        <button className={`tab ${sub==='cierres'?'active':''}`} onClick={() => setSub('cierres')}>Cierres</button>
-      </div>
-      {sub === 'general' && <AdminMercado federacion={federacion} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
-      {sub === 'cierres' && <AdminCierres federacion={federacion} actorNombre={actorNombre} />}
-    </div>
-  );
-}
-
-function AdminMercadoGroup({ participantes, federacion, actorNombre }) {
-  const [rutaSub, setRutaSub] = useRuta('Admin', ['mercado']);   // #Admin/mercado/<subpestaña>
-  const sub = ['fichajespend', 'cesiones'].includes(rutaSub[0]) ? rutaSub[0] : 'pujas';
-  const setSub = k => setRutaSub(k === 'pujas' ? [] : [k]);
-  return (
-    <div>
-      <div className="tabs" style={{marginBottom:'.5rem'}}>
-        <button className={`tab ${sub==='pujas'?'active':''}`} onClick={() => setSub('pujas')}>Pujas</button>
-        <button className={`tab ${sub==='fichajespend'?'active':''}`} onClick={() => setSub('fichajespend')}>Fich. Pendientes</button>
-        <button className={`tab ${sub==='cesiones'?'active':''}`} onClick={() => setSub('cesiones')}>Cesiones</button>
-      </div>
-      {sub === 'pujas'        && <AdminPujas participantes={participantes} federacion={federacion} actorNombre={actorNombre} />}
-      {sub === 'fichajespend' && <AdminFichajesPendientes participantes={participantes} federacion={federacion} actorNombre={actorNombre} />}
-      {sub === 'cesiones'     && <AdminCesiones federacion={federacion} participantes={participantes} actorNombre={actorNombre} />}
-    </div>
-  );
-}
-
 // ── ADMIN — COMPETICIONES ──────────────────────────────────────
 // ── Torneos: puntos de una jornada y modo Liga Fantástica ───────
 // Puntos de una jornada para un torneo: los de la Liga Fantástica
@@ -17771,7 +17721,7 @@ function EditorCierrePalmares({ federacion, participantes, valor, onChange }) {
             </details>
           )}
           <p style={{fontSize:'.74rem', color:'var(--texto2)', marginTop:'.4rem'}}>
-            Revisa los puestos, los ascensos y descensos y las rondas de los torneos. Después se puede editar todo en Admin → Palmarés.
+            Revisa los puestos, los ascensos y descensos y las rondas de los torneos. Después se puede editar todo en Admin → 🏆 Competiciones → Palmarés.
           </p>
         </>}
       </>}
@@ -18568,7 +18518,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
       <div className="card">
         <h2>Palmarés</h2>
         <p style={{fontSize:'.84rem', color:'var(--texto2)', marginBottom:'.5rem'}}>
-          El palmarés de cada temporada se guarda al reiniciarla (Admin → Mi Federación → Reiniciar temporada). Aquí puedes
+          El palmarés de cada temporada se guarda al reiniciarla (Admin → ⚙️ Liga → Mi Federación → Reiniciar temporada). Aquí puedes
           añadir temporadas anteriores, aunque no se jugaran en la app, corregir cualquier entrada y fijar los puntos de la
           clasificación histórica. El palmarés no se borra al reiniciar.
         </p>
@@ -18763,36 +18713,102 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   );
 }
 
+// Admin en secciones (#Admin/<sección>/<pestaña>). Las claves antiguas de un nivel
+// (#Admin/torneos, #Admin/ptsjug/nojugo…) se traducen a su sitio nuevo.
+const ADMIN_SECCIONES = [
+  ['inicio',        '🏠 Inicio',        []],
+  ['jornada',       '📅 Jornada',       [['pts', 'Pts Jugadores'], ['nojugo', 'No Jugaron'], ['h2h', 'Liga FILFA'], ['quiniela', 'Quiniela']]],
+  ['mercado',       '💰 Mercado',       [['pujas', 'Pujas'], ['fichajespend', 'Fich. Pendientes'], ['cesiones', 'Cesiones'], ['jugadores', 'Jugadores']]],
+  ['competiciones', '🏆 Competiciones', [['torneos', 'Torneos'], ['palmares', 'Palmarés']]],
+  ['liga',          '⚙️ Liga',          [['federacion', 'Mi Federación'], ['equipos', 'Equipos'], ['presupuestos', 'Presupuestos'], ['ajustes', 'Ajustes Generales'], ['cierres', 'Cierres']]],
+  ['plataforma',    '🛠️ Plataforma',    []],
+];
+const ADMIN_ANTIGUAS = {
+  federacion: ['liga', 'federacion'], equipos: ['liga', 'equipos'], presupuestos: ['liga', 'presupuestos'],
+  ptsjug: ['jornada', 'pts'], h2h: ['jornada', 'h2h'], quiniela: ['jornada', 'quiniela'],
+  jugadores: ['mercado', 'jugadores'], torneos: ['competiciones', 'torneos'], palmares: ['competiciones', 'palmares'],
+};
+const traducirRutaAdmin = ruta => {
+  const [a, b] = ruta;
+  if (a === 'ptsjug' && b === 'nojugo') return ['jornada', 'nojugo'];
+  if (a === 'ajustes') return ['liga', b === 'cierres' ? 'cierres' : 'ajustes'];
+  if (a === 'mercado' && !b) return ruta;
+  return ADMIN_ANTIGUAS[a] || ruta;
+};
+
+// Portada de Admin: lo pendiente, con 3 recuentos (head: sin descargar filas) al entrar.
+function AdminInicio({ federacion, participantes, onIr }) {
+  const [n, setN] = useState(null);
+  const partIds = participantes.map(p => p.id);
+  const clave = partIds.join(',');
+  useEffect(() => {
+    if (!sb || !federacion?.id) return;
+    let vivo = true;
+    const ids = partIds.length ? partIds : ['00000000-0000-0000-0000-000000000000'];
+    Promise.all([
+      sb.from('pujas').select('id', { count: 'exact', head: true }).eq('resuelta', false).in('participante_id', ids),
+      sb.from('fichajes_pendientes').select('id', { count: 'exact', head: true }).in('participante_id', ids),
+      sb.from('cesiones').select('id', { count: 'exact', head: true }).eq('federacion_id', federacion.id).eq('estado', 'pendiente'),
+    ]).then(([pu, fi, ce]) => { if (vivo) setN({ pujas: pu.count ?? 0, fichajes: fi.count ?? 0, cesiones: ce.count ?? 0 }); });
+    return () => { vivo = false; };
+  }, [federacion?.id, clave]);
+  const tarjetas = n ? [
+    n.pujas    > 0 && ['🔨', `${n.pujas} puja${n.pujas === 1 ? '' : 's'} sin resolver`, 'Pujas', ['mercado', 'pujas']],
+    n.fichajes > 0 && ['⏳', `${n.fichajes} fichaje${n.fichajes === 1 ? '' : 's'} pendiente${n.fichajes === 1 ? '' : 's'} de activar`, 'Fichajes pendientes', ['mercado', 'fichajespend']],
+    n.cesiones > 0 && ['🔄', `${n.cesiones} cesi${n.cesiones === 1 ? 'ón' : 'ones'} por aprobar`, 'Cesiones', ['mercado', 'cesiones']],
+  ].filter(Boolean) : [];
+  const tarjeta = (icono, texto, boton, ruta, key) => (
+    <div key={key} style={{display:'flex', alignItems:'center', gap:'.75rem', padding:'.7rem .85rem', border:'1.5px solid var(--borde)',
+                           borderRadius:10, background:'var(--fondo-alt)', flexWrap:'wrap'}}>
+      <span aria-hidden="true" style={{fontSize:'1.3rem'}}>{icono}</span>
+      <span style={{flex:1, minWidth:160, fontSize:'.9rem'}}>{texto}</span>
+      <button className="btn-ok" style={{padding:'.3rem .8rem', fontSize:'.8rem', whiteSpace:'nowrap'}} onClick={() => onIr(ruta)}>{boton} →</button>
+    </div>
+  );
+  return (
+    <div className="card">
+      <h2>Pendiente</h2>
+      <div style={{display:'flex', flexDirection:'column', gap:'.5rem', marginTop:'.5rem'}}>
+        {tarjeta('📅', <>Jornada actual: <strong>J{federacion?.jornada_actual ?? '—'}</strong> · mercado {federacion?.ventas_habilitadas ? 'abierto' : 'cerrado'}</>,
+                 'Pts Jugadores', ['jornada', 'pts'], 'jornada')}
+        {n === null && <div style={{fontSize:'.85rem', color:'var(--texto2)'}}>Comprobando pujas, fichajes y cesiones…</div>}
+        {tarjetas.map(([i, t, b, ru]) => tarjeta(i, t, b, ru, ru.join('/')))}
+        {n && !tarjetas.length && (
+          <div style={{fontSize:'.9rem', color:'#17683a', padding:'.4rem .2rem'}}>✓ Todo al día: no hay pujas, fichajes ni cesiones pendientes.</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipantesChange, isModerador, actorNombre, ruta = [], onRuta }) {
-  const TABS_DEF_ALL = [
-    ['federacion',   'Mi Federación'],
-    ['equipos',      'Equipos'],
-    ['ptsjug',       'Pts Jugadores'],
-    ['presupuestos', 'Presupuestos'],
-    ['ajustes',      'Ajustes Generales'],
-    ['mercado',      'Mercado'],
-    ['jugadores',    'Jugadores'],
-    ['h2h',          'Liga FILFA'],
-    ['torneos',      'Torneos'],
-    ['quiniela',     'Quiniela'],
-    ['palmares',     'Palmarés'],
-  ];
-  // Moderadores: solo pueden introducir puntos y calcular resultados
-  const TABS_MODERADOR = ['ptsjug', 'h2h'];
-  const TABS_DEF = isModerador
-    ? TABS_DEF_ALL.filter(([k]) => TABS_MODERADOR.includes(k))
-    : [...TABS_DEF_ALL];
   // Admin de la plataforma (tabla administradores): catálogo común de jugadores y vínculos con LaLiga Fantasy.
   const [esAdminPlataforma, setEsAdminPlataforma] = useState(false);
   useEffect(() => { sb?.rpc('es_admin').then(({ data }) => setEsAdminPlataforma(data === true)); }, []);
-  if (esAdminPlataforma) TABS_DEF.push(['plataforma', '🛠️ Plataforma']);
-  const primera = TABS_DEF[0][0];
-  // Pestaña en la URL (#Admin/torneos); una que no exista (o no permitida) → la primera.
-  const [subtabLocal, setSubtabLocal] = useState(primera);
-  const pedida = onRuta ? ruta[0] : subtabLocal;
-  const subtab = TABS_DEF.find(([k]) => k === pedida) ? pedida : primera;
-  const setSubtab = k => onRuta ? onRuta([k]) : setSubtabLocal(k);
+  // Moderadores: solo pueden introducir puntos y calcular resultados.
+  const secciones = isModerador
+    ? [['jornada', '📅 Jornada', [['pts', 'Pts Jugadores'], ['nojugo', 'No Jugaron'], ['h2h', 'Liga FILFA']]]]
+    : ADMIN_SECCIONES.filter(([k]) => k !== 'plataforma' || esAdminPlataforma);
 
+  // Ruta: #Admin/<sección>/<pestaña>. Sin ruta, la última que se usó (guardada en este navegador).
+  const [rutaLocal, setRutaLocal] = useState([]);
+  const pedidaCruda = onRuta ? ruta : rutaLocal;
+  const CLAVE_ULTIMA = 'filfa_admin_ultima';
+  let pedida = traducirRutaAdmin(pedidaCruda);
+  if (!pedida.length) { try { pedida = JSON.parse(localStorage.getItem(CLAVE_ULTIMA) || '[]'); } catch { pedida = []; } }
+  const sec = secciones.find(([k]) => k === pedida[0]) || secciones[0];
+  const pestanas = sec[2];
+  const pest = pestanas.length ? (pestanas.find(([k]) => k === pedida[1]) || pestanas[0])[0] : null;
+  const ir = rr => onRuta ? onRuta(rr) : setRutaLocal(rr);
+  useEffect(() => {
+    const actual = pest ? [sec[0], pest] : [sec[0]];
+    try { localStorage.setItem(CLAVE_ULTIMA, JSON.stringify(actual)); } catch {}
+    // Enlace antiguo (#Admin/torneos) → su dirección nueva, sin añadir un paso al historial.
+    const t = traducirRutaAdmin(pedidaCruda);
+    if (onRuta && pedidaCruda.length && t.join('/') !== pedidaCruda.join('/')) onRuta(t, true);
+  }, [sec[0], pest, pedidaCruda.join('/')]);
+
+  const props = { participantes, federacion, actorNombre };
   return (
     <div>
       {isModerador && (
@@ -18801,23 +18817,40 @@ function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipa
           Modo moderador
         </div>
       )}
-      <div className="tabs">
-        {TABS_DEF.map(([k, l]) => (
-          <button key={k} className={`tab ${subtab===k?'active':''}`} onClick={() => setSubtab(k)}>{l}</button>
-        ))}
-      </div>
-      {subtab === 'federacion'  && <AdminFederacion federacion={federacion} onFederacionUpdate={onFederacionUpdate} participantes={participantes} onParticipantesChange={onParticipantesChange} isModerador={isModerador} actorNombre={actorNombre} />}
-      {subtab === 'equipos'     && <AdminEquipos participantes={participantes} federacion={federacion} onParticipantesChange={onParticipantesChange} actorNombre={actorNombre} />}
-      {subtab === 'ptsjug'      && <AdminPtsGroup participantes={participantes} federacion={federacion} actorNombre={actorNombre} isModerador={isModerador} />}
-      {subtab === 'presupuestos'&& <AdminPresupuestos participantes={participantes} federacion={federacion} actorNombre={actorNombre} />}
-      {subtab === 'ajustes'     && <AdminAjustesGroup federacion={federacion} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
-      {subtab === 'mercado'     && <AdminMercadoGroup participantes={participantes} federacion={federacion} actorNombre={actorNombre} />}
-      {subtab === 'jugadores'   && <AdminJugadores participantes={participantes} federacion={federacion} actorNombre={actorNombre} esAdminPlataforma={esAdminPlataforma} />}
-      {subtab === 'h2h'         && <AdminLigaH2H federacion={federacion} participantes={participantes} onFederacionUpdate={onFederacionUpdate} isModerador={isModerador} actorNombre={actorNombre} />}
-      {subtab === 'torneos'     && <AdminCompeticiones federacion={federacion} participantes={participantes} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
-      {subtab === 'quiniela'    && <AdminQuiniela federacion={federacion} participantes={participantes} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
-      {subtab === 'plataforma'  && esAdminPlataforma && <AdminPlataforma actorNombre={actorNombre} />}
-      {subtab === 'palmares'    && <AdminPalmares federacion={federacion} participantes={participantes} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
+      {secciones.length > 1 && (
+        <div className="tabs">
+          {secciones.map(([k, l]) => (
+            <button key={k} className={`tab ${sec[0] === k ? 'active' : ''}`} onClick={() => ir([k])}>{l}</button>
+          ))}
+        </div>
+      )}
+      {pestanas.length > 1 && (
+        <div style={{display:'flex', gap:'.35rem', flexWrap:'wrap', margin:'-.25rem 0 .85rem'}}>
+          {pestanas.map(([k, l]) => (
+            <button key={k} onClick={() => ir([sec[0], k])} aria-pressed={pest === k}
+                    style={{padding:'.28rem .8rem', borderRadius:16, fontSize:'.8rem', cursor:'pointer', fontFamily:'inherit',
+                            fontWeight: pest === k ? 700 : 500, border:`1.5px solid ${pest === k ? 'var(--verde)' : 'var(--borde)'}`,
+                            background: pest === k ? 'var(--verde)' : 'var(--fondo)', color: pest === k ? '#fff' : 'var(--texto)'}}>{l}</button>
+          ))}
+        </div>
+      )}
+      {sec[0] === 'inicio'     && <AdminInicio federacion={federacion} participantes={participantes} onIr={ir} />}
+      {sec[0] === 'plataforma' && esAdminPlataforma && <AdminPlataforma actorNombre={actorNombre} />}
+      {pest === 'pts'          && <AdminPtsJugadores {...props} isModerador={isModerador} />}
+      {pest === 'nojugo'       && <AdminNoJugo {...props} />}
+      {pest === 'h2h'          && <AdminLigaH2H {...props} onFederacionUpdate={onFederacionUpdate} isModerador={isModerador} />}
+      {pest === 'quiniela'     && <AdminQuiniela {...props} onFederacionUpdate={onFederacionUpdate} />}
+      {pest === 'pujas'        && <AdminPujas {...props} />}
+      {pest === 'fichajespend' && <AdminFichajesPendientes {...props} />}
+      {pest === 'cesiones'     && <AdminCesiones {...props} />}
+      {pest === 'jugadores'    && <AdminJugadores {...props} esAdminPlataforma={esAdminPlataforma} />}
+      {pest === 'torneos'      && <AdminCompeticiones {...props} onFederacionUpdate={onFederacionUpdate} />}
+      {pest === 'palmares'     && <AdminPalmares {...props} onFederacionUpdate={onFederacionUpdate} />}
+      {pest === 'federacion'   && <AdminFederacion {...props} onFederacionUpdate={onFederacionUpdate} onParticipantesChange={onParticipantesChange} isModerador={isModerador} />}
+      {pest === 'equipos'      && <AdminEquipos {...props} onParticipantesChange={onParticipantesChange} />}
+      {pest === 'presupuestos' && <AdminPresupuestos {...props} />}
+      {pest === 'ajustes'      && <AdminMercado federacion={federacion} onFederacionUpdate={onFederacionUpdate} actorNombre={actorNombre} />}
+      {pest === 'cierres'      && <AdminCierres federacion={federacion} actorNombre={actorNombre} />}
     </div>
   );
 }
@@ -23007,7 +23040,7 @@ function App() {
         {vista === 'Admin' && (isAdmin || isModerador) && (
           <ErrorBoundary>
             <AdminPanel participantes={participantes}
-                        ruta={ruta} onRuta={r => navegarA('Admin', r)}
+                        ruta={ruta} onRuta={(r, rep) => navegarA('Admin', r, rep)}
                         federacion={federacion}
                         onFederacionUpdate={setFederacion}
                         onParticipantesChange={recargarParticipantes}
@@ -27178,7 +27211,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
       titulo: '⚽ Doble posición',
       contenido: [
         ['¿Qué es?', 'Un jugador puede tener, además de su posición principal, una posición alternativa (por ejemplo, MED/DEL o DEF/MED). Los porteros no pueden tener posición alternativa.'],
-        ['¿Quién la asigna?', 'Solo el admin y los moderadores pueden asignar o eliminar la posición alternativa de un jugador, desde Admin → Jugadores, en la columna "Pos. alt" de la tabla.'],
+        ['¿Quién la asigna?', 'Solo el admin y los moderadores pueden asignar o eliminar la posición alternativa de un jugador, desde Admin → 💰 Mercado → Jugadores, en la columna "Pos. alt" de la tabla.'],
         ['En la alineación', 'Cuando alineas como titular a un jugador con doble posición, aparecen dos badges pulsables. El que elijas determina en qué posición computa ese jugador para el recuento de la formación ese jornada. La elección se guarda con la alineación.'],
         ['En las sustituciones', 'El sistema de sustituciones automáticas tiene en cuenta la posición efectiva elegida para el titular saliente, y puede introducir al suplente en cualquiera de sus dos posiciones si alguna encaja con las formaciones válidas.'],
       ]
@@ -27284,31 +27317,31 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
       titulo: '🛠 Rol del Admin',
       contenido: [
         ['Panel de administración', 'El panel admin está organizado en pestañas: Mi Federación, Equipos, Pts Jugadores, Presupuestos, Ajustes Generales, Mercado, Jugadores, Liga FILFA y Torneos.'],
-        ['Gestión de la federación', 'Desde Admin → Mi Federación el admin configura el nombre, logo, presupuesto inicial, jornada actual, hora de cierre de pujas y el número máximo de jugadores por plantilla.'],
-        ['Colores de clasificación', 'El admin puede asignar colores de fondo y texto a cada puesto de la clasificación desde Admin → Mi Federación → Colores de clasificación. Los colores se configuran de forma independiente para Liga Fantástica, Liga FILFA y fases de grupos, y se aplican a todos los usuarios de la federación.'],
+        ['Gestión de la federación', 'Desde Admin → ⚙️ Liga → Mi Federación el admin configura el nombre, logo, presupuesto inicial, jornada actual, hora de cierre de pujas y el número máximo de jugadores por plantilla.'],
+        ['Colores de clasificación', 'El admin puede asignar colores de fondo y texto a cada puesto de la clasificación desde Admin → ⚙️ Liga → Mi Federación → Colores de clasificación. Los colores se configuran de forma independiente para Liga Fantástica, Liga FILFA y fases de grupos, y se aplican a todos los usuarios de la federación.'],
         ['Máx. jugadores por plantilla', `El límite de jugadores por equipo (por defecto ${maxJugadores}) es configurable por el admin desde Mi Federación. Los equipos que ya superan el nuevo límite conservan sus jugadores; simplemente no podrán fichar más hasta que bajen de él.`],
-        ['Abrir y cerrar el mercado', 'El admin habilita o deshabilita las ventas y el mercado de jugadores cuando lo considere oportuno. Esta opción está en Admin → Ajustes Generales.'],
-        ['Cierres de pujas', 'La hora de cierre automático y la ejecución manual del cierre están en Admin → Ajustes Generales → Cierres.'],
-        ['Gestión de equipos', 'El admin puede crear equipos, asignarles usuarios, cambiar su nombre o eliminarlos desde Admin → Equipos.'],
-        ['Importar puntos de LaLiga Fantasy', 'En Admin → Pts Jugadores, el botón "⬇️ Importar puntos LaLiga Fantasy" rellena los puntos de la jornada con los de LaLiga Fantasy (en azul). No guarda nada: revísalos y pulsa Guardar como siempre. Las porterías suman los puntos de los porteros de su club; los jugadores de un equipo que ya ha jugado y que no aparecen en LaLiga Fantasy (no convocados) quedan con 0, y los de equipos que aún no han jugado o marcados como aplazados no se tocan. Los jugadores sin vincular (en naranja) se rellenan a mano. Los puntos de LaLiga Fantasy pueden tardar unas horas en aparecer y a veces se corrigen días después: se puede volver a importar antes de cerrar la jornada. En Admin → Pts Jugadores → No Jugaron, "⬇️ Marcar desde LaLiga Fantasy" marca los alineados que jugaron 0 minutos (y desmarca los que sí jugaron); consulta la ficha de cada jugador, así que puede tardar hasta un minuto. Tampoco guarda: revisa y pulsa "Guardar y aplicar sustituciones".'],
-        ['Gestión de jugadores', 'El catálogo de jugadores es común a todas las ligas, así que crear, dar de baja, reactivar o eliminar un jugador (y cambiar su nacionalidad) solo lo puede hacer el admin de la plataforma; lo hace también desde Admin → 🛠️ Plataforma → Sincronizar, con las altas, traspasos y bajas de LaLiga Fantasy. Una baja saca al jugador de todas las ligas y cada dueño recupera su valor de mercado (aviso en el Tablón). El admin de cada liga, desde Admin → Jugadores, asigna jugadores libres a sus equipos ("Asignar jugador a un equipo"), los marca como lesionados y les asigna o quita la posición alternativa (doble posición).'],
-        ['Draft', 'El admin puede habilitar o deshabilitar el botón "Generar Draft" desde Admin → Ajustes Generales. Cuando está activo, todos los usuarios lo ven en Mi Plantilla y pueden generar un listado aleatorio de jugadores para el draft de la temporada.'],
-        ['Doble posición', 'El admin (y los moderadores) pueden asignar una posición alternativa a cualquier jugador no portero desde Admin → Jugadores. Los jugadores con doble posición pueden ser alineados en cualquiera de sus dos posiciones por su equipo fantasy.'],
-        ['Introducir puntuaciones', 'Desde Admin → Pts Jugadores el admin introduce los puntos de cada jugador por jornada. Los partidos aplazados se marcan por equipo real: al pulsar "⏸ Aplazar" en la cabecera de un equipo, todos sus jugadores quedan marcados como aplazados y los usuarios pueden modificar su alineación aunque la jornada esté cerrada.'],
-        ['Pujas, fichajes y cesiones', 'Todas las operaciones de mercado están agrupadas en Admin → Mercado: sub-pestañas Pujas (ver y resolver adjudicaciones), Fich. Pendientes (activar o descartar fichajes en espera) y Cesiones (aprobar o rechazar solicitudes de préstamo).'],
-        ['Sorteo', 'Solo el admin puede lanzar el sorteo aleatorio de jugadores (Admin → Ajustes Generales).'],
+        ['Abrir y cerrar el mercado', 'El admin habilita o deshabilita las ventas y el mercado de jugadores cuando lo considere oportuno. Esta opción está en Admin → ⚙️ Liga → Ajustes Generales.'],
+        ['Cierres de pujas', 'La hora de cierre automático y la ejecución manual del cierre están en Admin → ⚙️ Liga → Cierres.'],
+        ['Gestión de equipos', 'El admin puede crear equipos, asignarles usuarios, cambiar su nombre o eliminarlos desde Admin → ⚙️ Liga → Equipos.'],
+        ['Importar puntos de LaLiga Fantasy', 'En Admin → 📅 Jornada → Pts Jugadores, el botón "⬇️ Importar puntos LaLiga Fantasy" rellena los puntos de la jornada con los de LaLiga Fantasy (en azul). No guarda nada: revísalos y pulsa Guardar como siempre. Las porterías suman los puntos de los porteros de su club; los jugadores de un equipo que ya ha jugado y que no aparecen en LaLiga Fantasy (no convocados) quedan con 0, y los de equipos que aún no han jugado o marcados como aplazados no se tocan. Los jugadores sin vincular (en naranja) se rellenan a mano. Los puntos de LaLiga Fantasy pueden tardar unas horas en aparecer y a veces se corrigen días después: se puede volver a importar antes de cerrar la jornada. En Admin → 📅 Jornada → Pts Jugadores → No Jugaron, "⬇️ Marcar desde LaLiga Fantasy" marca los alineados que jugaron 0 minutos (y desmarca los que sí jugaron); consulta la ficha de cada jugador, así que puede tardar hasta un minuto. Tampoco guarda: revisa y pulsa "Guardar y aplicar sustituciones".'],
+        ['Gestión de jugadores', 'El catálogo de jugadores es común a todas las ligas, así que crear, dar de baja, reactivar o eliminar un jugador (y cambiar su nacionalidad) solo lo puede hacer el admin de la plataforma; lo hace también desde Admin → 🛠️ Plataforma → Sincronizar, con las altas, traspasos y bajas de LaLiga Fantasy. Una baja saca al jugador de todas las ligas y cada dueño recupera su valor de mercado (aviso en el Tablón). El admin de cada liga, desde Admin → 💰 Mercado → Jugadores, asigna jugadores libres a sus equipos ("Asignar jugador a un equipo"), los marca como lesionados y les asigna o quita la posición alternativa (doble posición).'],
+        ['Draft', 'El admin puede habilitar o deshabilitar el botón "Generar Draft" desde Admin → ⚙️ Liga → Ajustes Generales. Cuando está activo, todos los usuarios lo ven en Mi Plantilla y pueden generar un listado aleatorio de jugadores para el draft de la temporada.'],
+        ['Doble posición', 'El admin (y los moderadores) pueden asignar una posición alternativa a cualquier jugador no portero desde Admin → 💰 Mercado → Jugadores. Los jugadores con doble posición pueden ser alineados en cualquiera de sus dos posiciones por su equipo fantasy.'],
+        ['Introducir puntuaciones', 'Desde Admin → 📅 Jornada → Pts Jugadores el admin introduce los puntos de cada jugador por jornada. Los partidos aplazados se marcan por equipo real: al pulsar "⏸ Aplazar" en la cabecera de un equipo, todos sus jugadores quedan marcados como aplazados y los usuarios pueden modificar su alineación aunque la jornada esté cerrada.'],
+        ['Pujas, fichajes y cesiones', 'Todas las operaciones de mercado están agrupadas en Admin → 💰 Mercado: sub-pestañas Pujas (ver y resolver adjudicaciones), Fich. Pendientes (activar o descartar fichajes en espera) y Cesiones (aprobar o rechazar solicitudes de préstamo).'],
+        ['Sorteo', 'Solo el admin puede lanzar el sorteo aleatorio de jugadores (Admin → ⚙️ Liga → Ajustes Generales).'],
         ['Jugadores duplicados', 'El admin puede permitir que un mismo jugador (no porteros) pertenezca a varios equipos a la vez. Configura el valor mínimo de mercado y el número máximo de copias. Al desactivar o subir el umbral, el sistema elimina las copias extra con reembolso automático.'],
-        ['Liga FILFA — plantillas para copiar', 'Desde Admin → Liga FILFA → Resultados, cada jornada dispone de tres botones para copiar al portapapeles: "Copiar plantilla En Directo" (resultado en vivo), "Copiar plantilla Partido" (solo los emparejamientos) y "Copiar plantilla Resultados" (resultado final con goles y puntos fantasy).'],
+        ['Liga FILFA — plantillas para copiar', 'Desde Admin → 📅 Jornada → Liga FILFA → Resultados, cada jornada dispone de tres botones para copiar al portapapeles: "Copiar plantilla En Directo" (resultado en vivo), "Copiar plantilla Partido" (solo los emparejamientos) y "Copiar plantilla Resultados" (resultado final con goles y puntos fantasy).'],
         ['Descargar Excel', 'El admin puede descargar los datos de cada competición en formato Excel (.xlsx) usando el botón ⬇ Excel de las pestañas de Liga Fantástica, Liga FILFA y Torneos. Cada archivo incluye varias hojas: clasificación, estadísticas, calendario y —en Liga Fantástica— también la clasificación por jornada.'],
-        ['Logros', 'Los logros se activan o desactivan en Admin → Liga FILFA (requiere tener la Liga FILFA activada). Se recalculan solos al calcular una jornada H2H y al guardar resultados de Liga FILFA; en ese mismo momento se actualiza el progreso que ven los equipos. Con el botón "🏆 Recalcular logros" se puede forzar el recálculo, por ejemplo tras corregir puntos de una jornada. Si el recálculo no puede leer todos los datos, se cancela sin guardar nada y se muestra el error. Al reiniciar la temporada, los logros conseguidos se conservan y el progreso se borra.'],
-        ['Jugadores destacados', 'Las estadísticas de jugadores destacados (Equipos y Liga Fantástica → Estadísticas) y la clasificación de jugadores (Competiciones → 🏅 Jugadores) se recalculan solas al cerrar, reabrir o editar una jornada en Admin → Pts Jugadores. El botón "📊 Recalcular estadísticas" de esa misma pantalla permite forzarlo. Solo cuentan las jornadas cerradas, así que conviene cerrar cada jornada cuando sus puntos sean definitivos. Al reiniciar la temporada se borran.'],
-        ['Calcular todos los partidos de una jornada', 'En Admin → Pts Jugadores, "⚡ Calcular partidos" calcula de una vez la Liga FILFA y todos los torneos que se juegan con la jornada elegida, con los puntos ya guardados, y copia todos los resultados para pegarlos en WhatsApp (no publica en el Tablón). Puedes repetirlo: solo se escribe lo que cambia. Los moderadores calculan solo la Liga FILFA. Los empates con penaltis quedan pendientes hasta cerrar la jornada: ciérrala y vuelve a pulsar.'],
-        ['Copiar en directo todos los partidos de una jornada', 'En Admin → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada. Los grupos por puntos salen con su clasificación y los puntos de la jornada.'],
+        ['Logros', 'Los logros se activan o desactivan en Admin → 📅 Jornada → Liga FILFA (requiere tener la Liga FILFA activada). Se recalculan solos al calcular una jornada H2H y al guardar resultados de Liga FILFA; en ese mismo momento se actualiza el progreso que ven los equipos. Con el botón "🏆 Recalcular logros" se puede forzar el recálculo, por ejemplo tras corregir puntos de una jornada. Si el recálculo no puede leer todos los datos, se cancela sin guardar nada y se muestra el error. Al reiniciar la temporada, los logros conseguidos se conservan y el progreso se borra.'],
+        ['Jugadores destacados', 'Las estadísticas de jugadores destacados (Equipos y Liga Fantástica → Estadísticas) y la clasificación de jugadores (Competiciones → 🏅 Jugadores) se recalculan solas al cerrar, reabrir o editar una jornada en Admin → 📅 Jornada → Pts Jugadores. El botón "📊 Recalcular estadísticas" de esa misma pantalla permite forzarlo. Solo cuentan las jornadas cerradas, así que conviene cerrar cada jornada cuando sus puntos sean definitivos. Al reiniciar la temporada se borran.'],
+        ['Calcular todos los partidos de una jornada', 'En Admin → 📅 Jornada → Pts Jugadores, "⚡ Calcular partidos" calcula de una vez la Liga FILFA y todos los torneos que se juegan con la jornada elegida, con los puntos ya guardados, y copia todos los resultados para pegarlos en WhatsApp (no publica en el Tablón). Puedes repetirlo: solo se escribe lo que cambia. Los moderadores calculan solo la Liga FILFA. Los empates con penaltis quedan pendientes hasta cerrar la jornada: ciérrala y vuelve a pulsar.'],
+        ['Copiar en directo todos los partidos de una jornada', 'En Admin → 📅 Jornada → Pts Jugadores, "📋 Copiar en directo" copia todos los partidos de la jornada elegida: la Liga FILFA por división y cada torneo por fases. Con la jornada abierta, el resultado sale de los puntos ya guardados en ese momento (sin puntos, el marcador inicial); archivada, es el resultado guardado. No guarda ni publica nada. Los grupos por puntos salen con su clasificación y los puntos de la jornada.'],
         ['Predicción de la Liga Fantástica', 'El botón "🔄 Recalcular predicción" de Liga Fantástica → 🔮 Predicción solo lo ve el admin (los moderadores no pueden recalcularla). Simula en tu navegador el resto de la temporada con los puntos existentes y guarda el resultado para que lo vea toda la liga. Se recalcula sola cuando el admin cierra una jornada (🔒 Cerrar y archivar); si la cierra un moderador no, y conviene pulsar el botón después (si no, los usuarios verán un aviso de que está desactualizada). Al reiniciar la temporada se borra.'],
-        ['Palmarés', 'Al reiniciar la temporada (Admin → Mi Federación) la app calcula el palmarés de la que termina: la clasificación final de la Liga Fantástica, de cada división de la Liga FILFA (con sus desempates) y de la quiniela, la ronda que alcanzó cada equipo en cada torneo y los récords. Antes de confirmar puedes ponerle nombre a la temporada, revisar los puestos y las rondas (⚠️ = no se pudo deducir del todo), marcar ascensos y descensos y quitar competiciones. El palmarés se guarda en el mismo paso que el reinicio: si algo falla, no se reinicia nada. Se publica un resumen con los campeones en el Tablón.'],
-        ['Palmarés — a mano y puntos', 'En Admin → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎). Un torneo puede marcarse como 🩹 consolación de otro torneo de la misma temporada: sale debajo de él, con su propio podio y sus puntos, y ganarlo aparece en la vitrina pero no cuenta como título. Lo mismo con las ligas de divisiones inferiores (Segunda, Tercera…): su campeón es un logro menor (🎖️), no un título.'],
-        ['Quiniela', 'En Admin → Quiniela se activa la quiniela y se fijan el premio por jornada y el coste por participar (ambos pueden ser 0). La quiniela de cada jornada se crea sola con los partidos asignados a esa jornada; ahí puedes cambiar cada partido a resultado exacto o excluirlo (hasta el cierre; al cambiar el tipo se borran los pronósticos de ese partido) y nombrar delegados de quinielas, que ven desde el principio los pronósticos de todos y quién la ha enviado. Se resuelve sola al cerrar y archivar la jornada o al calcular el último resultado (Liga FILFA o torneo); si algún resultado se puso a mano, usa "Resolver" en Pendientes de resolver.'],
-        ['Predicción de la Liga FILFA', 'Igual que la de la Liga Fantástica: el botón "🔄 Recalcular predicción" de Liga FILFA → 🔮 Predicción solo lo ve el admin. Lee una vez los puntos fantasy de la liga, simula en tu navegador los partidos pendientes del calendario y guarda el resultado para toda la liga. Se recalcula sola cuando el admin calcula una jornada H2H desde la Liga Fantástica; si la calcula un moderador, si metes resultados a mano o si añades una vuelta extra, conviene pulsar el botón (si no, los usuarios verán un aviso de que está desactualizada). Las zonas que aparecen salen de los colores de clasificación de la Liga FILFA (Admin → Mi Federación → Colores de clasificación), por división si los tienes configurados así. Al reiniciar la temporada se borra.'],
+        ['Palmarés', 'Al reiniciar la temporada (Admin → ⚙️ Liga → Mi Federación) la app calcula el palmarés de la que termina: la clasificación final de la Liga Fantástica, de cada división de la Liga FILFA (con sus desempates) y de la quiniela, la ronda que alcanzó cada equipo en cada torneo y los récords. Antes de confirmar puedes ponerle nombre a la temporada, revisar los puestos y las rondas (⚠️ = no se pudo deducir del todo), marcar ascensos y descensos y quitar competiciones. El palmarés se guarda en el mismo paso que el reinicio: si algo falla, no se reinicia nada. Se publica un resumen con los campeones en el Tablón.'],
+        ['Palmarés — a mano y puntos', 'En Admin → 🏆 Competiciones → Palmarés puedes añadir temporadas anteriores aunque no se jugaran en la app: pega la clasificación de cada competición, un equipo por línea y en orden (tras ";" los puntos, o en torneos la ronda: Campeón, Subcampeón, Semifinales…). Los nombres que coinciden con un equipo actual se enlazan solos (✓); el resto se guarda con su nombre. También puedes editar o borrar cualquier entrada, competición, récord o temporada, y fijar los puntos de cada puesto para la clasificación histórica: una tabla por competición que vale para todas las temporadas, una tabla propia para una temporada concreta ("Puntos de esta temporada") o unos puntos fijos para una sola entrada (✎). Un torneo puede marcarse como 🩹 consolación de otro torneo de la misma temporada: sale debajo de él, con su propio podio y sus puntos, y ganarlo aparece en la vitrina pero no cuenta como título. Lo mismo con las ligas de divisiones inferiores (Segunda, Tercera…): su campeón es un logro menor (🎖️), no un título.'],
+        ['Quiniela', 'En Admin → 📅 Jornada → Quiniela se activa la quiniela y se fijan el premio por jornada y el coste por participar (ambos pueden ser 0). La quiniela de cada jornada se crea sola con los partidos asignados a esa jornada; ahí puedes cambiar cada partido a resultado exacto o excluirlo (hasta el cierre; al cambiar el tipo se borran los pronósticos de ese partido) y nombrar delegados de quinielas, que ven desde el principio los pronósticos de todos y quién la ha enviado. Se resuelve sola al cerrar y archivar la jornada o al calcular el último resultado (Liga FILFA o torneo); si algún resultado se puso a mano, usa "Resolver" en Pendientes de resolver.'],
+        ['Predicción de la Liga FILFA', 'Igual que la de la Liga Fantástica: el botón "🔄 Recalcular predicción" de Liga FILFA → 🔮 Predicción solo lo ve el admin. Lee una vez los puntos fantasy de la liga, simula en tu navegador los partidos pendientes del calendario y guarda el resultado para toda la liga. Se recalcula sola cuando el admin calcula una jornada H2H desde la Liga Fantástica; si la calcula un moderador, si metes resultados a mano o si añades una vuelta extra, conviene pulsar el botón (si no, los usuarios verán un aviso de que está desactualizada). Las zonas que aparecen salen de los colores de clasificación de la Liga FILFA (Admin → ⚙️ Liga → Mi Federación → Colores de clasificación), por división si los tienes configurados así. Al reiniciar la temporada se borra.'],
       ]
     },
     {
@@ -27316,7 +27349,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
       titulo: '👮 Rol del Moderador',
       contenido: [
         ['¿Qué es un moderador?', 'El admin puede otorgar permisos de moderador a un equipo. El moderador tiene acceso al panel de administración con capacidades reducidas.'],
-        ['Permisos', 'El moderador puede introducir puntuaciones de jugadores, gestionar la sub-pestaña "No Jugaron", marcar partidos como aplazados por equipo y asignar o quitar la posición alternativa de jugadores desde Admin → Jugadores. No puede modificar la configuración general de la federación, eliminar equipos ni ejecutar el sorteo.'],
+        ['Permisos', 'El moderador puede introducir puntuaciones de jugadores, gestionar la sub-pestaña "No Jugaron", marcar partidos como aplazados por equipo y asignar o quitar la posición alternativa de jugadores desde Admin → 💰 Mercado → Jugadores. No puede modificar la configuración general de la federación, eliminar equipos ni ejecutar el sorteo.'],
       ]
     },
   ];

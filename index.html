@@ -18623,7 +18623,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   );
 }
 
-function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipantesChange, isModerador, actorNombre }) {
+function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipantesChange, isModerador, actorNombre, ruta = [], onRuta }) {
   const TABS_DEF_ALL = [
     ['federacion',   'Mi Federación'],
     ['equipos',      'Equipos'],
@@ -18647,11 +18647,11 @@ function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipa
   useEffect(() => { sb?.rpc('es_admin').then(({ data }) => setEsAdminPlataforma(data === true)); }, []);
   if (esAdminPlataforma) TABS_DEF.push(['plataforma', '🛠️ Plataforma']);
   const primera = TABS_DEF[0][0];
-  const [subtab, setSubtab] = useState(primera);
-
-  React.useEffect(() => {
-    if (!TABS_DEF.find(([k]) => k === subtab)) setSubtab(primera);
-  }, [isModerador]);
+  // Pestaña en la URL (#Admin/torneos); una que no exista (o no permitida) → la primera.
+  const [subtabLocal, setSubtabLocal] = useState(primera);
+  const pedida = onRuta ? ruta[0] : subtabLocal;
+  const subtab = TABS_DEF.find(([k]) => k === pedida) ? pedida : primera;
+  const setSubtab = k => onRuta ? onRuta([k]) : setSubtabLocal(k);
 
   return (
     <div>
@@ -21694,9 +21694,11 @@ function RecordsPalmares({ records, temporadas }) {
   });
 }
 
-function PalmaresVista({ federacion, participantes, miParticipanteId }) {
+function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta, onVistaRuta }) {
   const datos = usePalmares(federacion?.id);
-  const [vista, setVista] = useState('temporadas');
+  const [vistaLocal, setVistaLocal] = useState('temporadas');
+  const vista = onVistaRuta ? (['temporadas', 'vitrina', 'records', 'historica'].includes(vistaRuta) ? vistaRuta : 'temporadas') : vistaLocal;
+  const setVista = v => onVistaRuta ? onVistaRuta(v) : setVistaLocal(v);
   const [modoHist, setModoHist] = useState('tabla');
   const [cuadroAbierto, setCuadroAbierto] = useState(true);
   const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);   // tabla o mapa (clasificación histórica)
@@ -22390,8 +22392,14 @@ function PalmaresEquipo({ federacion, participantes, equipoId }) {
   );
 }
 
-function Competiciones({ federacion, participantes, isAdmin, miParticipanteId }) {
-  const [tab, setTab] = useState('calendario');
+function Competiciones({ federacion, participantes, isAdmin, miParticipanteId, ruta = [], onRuta }) {
+  // Pestaña en la URL (#Competiciones/palmares); sin onRuta, estado local.
+  const validas = ['calendario', 'h2h', 'torneos', 'jugadores', 'palmares',
+                   ...(federacion?.quiniela_habilitada ? ['quiniela'] : []),
+                   ...(MOSTRAR_PESTANA_LOGROS && federacion?.logros_habilitado ? ['logros'] : [])];
+  const [tabLocal, setTabLocal] = useState('calendario');
+  const tab = onRuta ? (validas.includes(ruta[0]) ? ruta[0] : 'calendario') : tabLocal;
+  const setTab = t => onRuta ? onRuta([t]) : setTabLocal(t);
   return (
     <div>
       <div className="tabs" style={{marginBottom:'1rem'}}>
@@ -22436,7 +22444,8 @@ function Competiciones({ federacion, participantes, isAdmin, miParticipanteId })
                        miParticipanteId={miParticipanteId} />
       )}
       {tab === 'palmares' && (
-        <PalmaresVista federacion={federacion} participantes={participantes} miParticipanteId={miParticipanteId} />
+        <PalmaresVista federacion={federacion} participantes={participantes} miParticipanteId={miParticipanteId}
+                       vistaRuta={onRuta ? ruta[1] : undefined} onVistaRuta={onRuta ? v => onRuta(['palmares', v]) : undefined} />
       )}
     </div>
   );
@@ -22446,9 +22455,22 @@ function Competiciones({ federacion, participantes, isAdmin, miParticipanteId })
 
 function App() {
   const VALID_VISTAS = ['Tablón','Mi Plantilla','Alineación','Mercado','Equipos','Competiciones','Ayuda','Admin'];
-  const hashInicial  = decodeURIComponent(window.location.hash.slice(1));
-  const [vista, setVista] = useState(VALID_VISTAS.includes(hashInicial) ? hashInicial : 'Tablón');
-  const navegarA = v => { setVista(v); window.location.hash = encodeURIComponent(v); };
+  // URL: #Vista o #Vista/subpestaña[/…] (p. ej. #Competiciones/palmares/historica).
+  const leerHash = () => {
+    const [v, ...ruta] = window.location.hash.slice(1).split('/').map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+    return VALID_VISTAS.includes(v) ? { v, ruta: ruta.filter(Boolean) } : null;
+  };
+  const hashInicial = leerHash();
+  const [vista, setVista] = useState(hashInicial?.v || 'Tablón');
+  const [ruta, setRuta]   = useState(hashInicial?.ruta || []);
+  const ultimaRuta = useRef(hashInicial ? { [hashInicial.v]: hashInicial.ruta } : {});   // vista → última subpestaña
+  // Sin ruta, vuelve a la última subpestaña que se usó en esa vista.
+  const navegarA = (v, r) => {
+    const rr = r ?? ultimaRuta.current[v] ?? [];
+    ultimaRuta.current[v] = rr;
+    setVista(v); setRuta(rr);
+    window.location.hash = [v, ...rr].map(encodeURIComponent).join('/');
+  };
   const [menuCuenta, setMenuCuenta] = useState(false);   // menú de cuenta (móvil)
   const [participantes, setParticipantes]   = useState([]);
   const [participanteId, setParticipanteId] = useState('');
@@ -22602,8 +22624,10 @@ function App() {
 
   useEffect(() => {
     const onHash = () => {
-      const v = decodeURIComponent(window.location.hash.slice(1));
-      if (VALID_VISTAS.includes(v)) setVista(v);
+      const h = leerHash();
+      if (!h) return;
+      ultimaRuta.current[h.v] = h.ruta;
+      setVista(h.v); setRuta(h.ruta);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -22803,7 +22827,8 @@ function App() {
         )}
         {vista === 'Competiciones' && (
           <Competiciones federacion={federacion} participantes={participantes} isAdmin={isAdmin}
-                         miParticipanteId={session?.participante_id} />
+                         miParticipanteId={session?.participante_id}
+                         ruta={ruta} onRuta={r => navegarA('Competiciones', r)} />
         )}
 
         {(vista === 'Tablón' || vista === 'Ayuda') && (
@@ -22818,6 +22843,7 @@ function App() {
         {vista === 'Admin' && (isAdmin || isModerador) && (
           <ErrorBoundary>
             <AdminPanel participantes={participantes}
+                        ruta={ruta} onRuta={r => navegarA('Admin', r)}
                         federacion={federacion}
                         onFederacionUpdate={setFederacion}
                         onParticipantesChange={recargarParticipantes}

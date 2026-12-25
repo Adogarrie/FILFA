@@ -521,6 +521,21 @@ function Dialogos() {
   </>;
 }
 
+// ── Subpestañas en la URL ─────────────────────────────────────
+// App comparte por contexto la vista y la ruta (#Vista/a/b/…). useRuta(vista, prefijo)
+// devuelve [subruta, setSubruta]: la parte de la ruta tras `prefijo` (las pestañas de
+// los componentes padre). Si el componente no está en esa vista (o no hay App), usa un
+// estado local. setSubruta(arr, reemplazar) navega (reemplazar = sin entrada en el historial).
+const RutaCtx = React.createContext(null);
+function useRuta(vistaDe, prefijo = []) {
+  const ctx = React.useContext(RutaCtx);
+  const [local, setLocal] = useState([]);
+  const activo = !!ctx && ctx.vista === vistaDe && prefijo.every((x, i) => ctx.ruta[i] == null || ctx.ruta[i] === x);
+  const sub = activo ? ctx.ruta.slice(prefijo.length) : local;
+  const set = (arr, reemplazar) => activo ? ctx.navegar(vistaDe, [...prefijo, ...arr], reemplazar) : setLocal(arr);
+  return [sub, set];
+}
+
 function Escudo({ equipo, size = ESCUDO_SIZE }) {
   const file = _escudoFile(equipo);
   if (!file) return null;
@@ -743,7 +758,9 @@ function Plantilla({ participanteId, participanteNombre, federacion, isAdmin, mi
   const [liberarSel, setLiberarSel]         = useState({});   // pendiente_id → jugador_id
   const [procesandoPend, setProcesandoPend] = useState(null);
   const [msgPend, setMsgPend]               = useState('');
-  const [subtabPlantilla, setSubtabPlantilla] = useState('plantilla');
+  const [rutaPl, setRutaPl] = useRuta('Mi Plantilla');          // #Mi Plantilla/cesiones
+  const subtabPlantilla = rutaPl[0] === 'cesiones' ? 'cesiones' : 'plantilla';
+  const setSubtabPlantilla = t => setRutaPl(t === 'plantilla' ? [] : [t]);
   const [modalSustituto, setModalSustituto]   = useState(null);
   const [jugadoresLibres, setJugadoresLibres] = useState(null);
   const [filtroPosModal, setFiltroPosModal]   = useState('');
@@ -1691,7 +1708,10 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
   const [resultadoSorteo, setResultadoSorteo] = useState(null);
   const [todasPendientes, setTodasPendientes] = useState([]);
   const [liberarSel, setLiberarSel]         = useState({}); // pendiente_id → jugador_id a liberar
-  const [subtabMercado, setSubtabMercado]   = useState('jugadores');
+  const [rutaMer, setRutaMer] = useRuta('Mercado');               // #Mercado/ofertas
+  const subtabMercado = ['pendientes', 'ofertas', 'escogidos'].includes(rutaMer[0]) ? rutaMer[0] : 'jugadores';
+  const setSubtabMercado = (t, reemplazar) => setRutaMer(t === 'jugadores' ? [] : [t], reemplazar);
+  const partMercadoPrev = useRef(participanteId);
   const [escogidos, setEscogidos]           = useState(null);
   const [filtroEscNombre, setFiltroEscNombre]   = useState('');
   const [filtroEscEquipo, setFiltroEscEquipo]   = useState('');
@@ -1756,7 +1776,12 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
   // volver a la pestaña), porque cada carga baja el catálogo entero de jugadores.
   const partKey = participantes.map(p => p.id).join(',');
   useEffect(() => { if (participantes.length) cargar(); }, [partKey, participanteId]);
-  useEffect(() => { setSubtabMercado('jugadores'); }, [participanteId]);
+  // Al cambiar de equipo (admin), a Jugadores Libres; no al montar (respeta la URL).
+  useEffect(() => {
+    if (!partMercadoPrev.current || partMercadoPrev.current === participanteId) { partMercadoPrev.current = participanteId; return; }
+    partMercadoPrev.current = participanteId;
+    setSubtabMercado('jugadores', true);
+  }, [participanteId]);
   useEffect(() => {
     if (!participanteId || !sb || (isAdmin && participanteId !== miParticipanteId)) { setSustLesion(0); return; }
     sb.from('participantes').select('sustituciones_lesion').eq('id', participanteId).single()
@@ -3962,7 +3987,9 @@ function JugadoresDestacados({ datosEquipo }) {
 
 function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteId }) {
   const [clas, setClas]               = useState([]);
-  const [vista, setVista]             = useState('acumulado');
+  const [rutaCF, setRutaCF] = useRuta('Competiciones', ['calendario']);   // #Competiciones/calendario/jornada
+  const vista = ['jornada', 'ultimos5', 'estadisticas', 'prediccion'].includes(rutaCF[0]) ? rutaCF[0] : 'acumulado';
+  const setVista = v => setRutaCF(v === 'acumulado' ? [] : [v]);
   const [jornada, setJornada]         = useState(1);
   const [jugadores, setJugadores]     = useState([]);
   const [abierto, setAbierto]         = useState(null);
@@ -6407,7 +6434,10 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
 
 // ── EQUIPOS ────────────────────────────────────────────────────
 function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornadaActual, isAdmin, isModerador, federacion, onParticipantesChange, onOfertaEnviada }) {
-  const [equipoId, setEquipoId]       = useState('');
+  // Equipo elegido en la URL (#Equipos/<id>); sin él (o si no existe), el primero.
+  const [rutaEq, setRutaEq] = useRuta('Equipos');
+  const equipoId = participantes.some(p => p.id === rutaEq[0]) ? rutaEq[0] : (participantes[0]?.id || '');
+  const setEquipoId = id => setRutaEq(id ? [id] : []);
   const [jugadores, setJugadores]     = useState(null);
   const [presupuesto, setPresupuesto] = useState(null);
   const [aliJornada, setAliJornada]   = useState(jornadaActual || 1);
@@ -6424,9 +6454,6 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
   const [logrosEquipo, setLogrosEquipo] = useState([]);
   const estJugadores = useEstadisticasJugadores(federacion?.id); // fila precalculada, en caché
 
-  useEffect(() => {
-    if (participantes.length > 0 && !equipoId) setEquipoId(participantes[0].id);
-  }, [participantes]);
 
   useEffect(() => {
     if (!equipoId || !sb) return;
@@ -7309,10 +7336,14 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
 
 function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId, mensajesHabilitados = true, onBadgeChange, refreshKey = 0,
                   ayuda = null, tabAyuda = false, onTabAyuda }) {
-  const [tabPropia, setTabPropia] = useState('anuncios');
-  // La pestaña Ayuda va en la URL (#Ayuda): la decide App.
-  const tab = tabAyuda && ayuda ? 'ayuda' : tabPropia === 'ayuda' ? 'anuncios' : tabPropia;
-  const setTab = t => { if (t !== 'ayuda') setTabPropia(t); onTabAyuda?.(t === 'ayuda'); };
+  // #Tablón/info; la pestaña Ayuda es la vista #Ayuda (la decide App).
+  const [rutaTab, setRutaTab] = useRuta('Tablón');
+  const tabPropia = rutaTab[0] === 'info' ? 'info' : 'anuncios';
+  const tab = tabAyuda && ayuda ? 'ayuda' : tabPropia;
+  const setTab = t => {
+    if (t === 'ayuda') { onTabAyuda?.(true); return; }
+    if (tabAyuda && onTabAyuda) onTabAyuda(false, t); else setRutaTab(t === 'anuncios' ? [] : [t]);
+  };
   const [anuncios, setAnuncios] = useState(null);
   const [pagina, setPagina]    = useState(0);
   const POR_PAG = 20;
@@ -12783,7 +12814,9 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
 }
 
 function AdminPtsGroup({ participantes, federacion, actorNombre, isModerador }) {
-  const [sub, setSub] = useState('pts');
+  const [rutaSub, setRutaSub] = useRuta('Admin', ['ptsjug']);   // #Admin/ptsjug/<subpestaña>
+  const sub = ['nojugo'].includes(rutaSub[0]) ? rutaSub[0] : 'pts';
+  const setSub = k => setRutaSub(k === 'pts' ? [] : [k]);
   return (
     <div>
       <div className="tabs" style={{marginBottom:'.5rem'}}>
@@ -12797,7 +12830,9 @@ function AdminPtsGroup({ participantes, federacion, actorNombre, isModerador }) 
 }
 
 function AdminAjustesGroup({ federacion, onFederacionUpdate, actorNombre }) {
-  const [sub, setSub] = useState('general');
+  const [rutaSub, setRutaSub] = useRuta('Admin', ['ajustes']);   // #Admin/ajustes/<subpestaña>
+  const sub = ['cierres'].includes(rutaSub[0]) ? rutaSub[0] : 'general';
+  const setSub = k => setRutaSub(k === 'general' ? [] : [k]);
   return (
     <div>
       <div className="tabs" style={{marginBottom:'.5rem'}}>
@@ -12811,7 +12846,9 @@ function AdminAjustesGroup({ federacion, onFederacionUpdate, actorNombre }) {
 }
 
 function AdminMercadoGroup({ participantes, federacion, actorNombre }) {
-  const [sub, setSub] = useState('pujas');
+  const [rutaSub, setRutaSub] = useRuta('Admin', ['mercado']);   // #Admin/mercado/<subpestaña>
+  const sub = ['fichajespend', 'cesiones'].includes(rutaSub[0]) ? rutaSub[0] : 'pujas';
+  const setSub = k => setRutaSub(k === 'pujas' ? [] : [k]);
   return (
     <div>
       <div className="tabs" style={{marginBottom:'.5rem'}}>
@@ -19612,14 +19649,16 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
   }, [federacion?.h2h_baremo]);
 
   const [comps, setComps]       = useState([]);
-  const [compSel, setCompSel]   = useState(null);
+  // #Competiciones/torneos/<id del torneo>/<vista: stats | pred | general>
+  const [rutaTor, setRutaTor] = useRuta('Competiciones', ['torneos']);
+  const compSel = rutaTor[0] || null;
+  const vistaT = ['stats', 'pred', 'general'].includes(rutaTor[1]) ? rutaTor[1] : 'fases';
   const [fases, setFases]       = useState([]);
   const [grupos, setGrupos]     = useState([]);
   const [gMiembros, setGMiembros] = useState({});
   const [partidos, setPartidos] = useState([]);
   const [cruces, setCruces]     = useState([]);
   const [cargando, setCargando] = useState(false);
-  const [vistaT, setVistaT]     = useState('fases');   // 'fases' | 'stats' | 'pred'
 
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p]));
 
@@ -19682,7 +19721,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
     <div className="card"><h2>Torneos</h2>
       <div style={{display:'flex',flexWrap:'wrap',gap:'.5rem',marginTop:'.5rem'}}>
         {gruposT.principales.map(c=>(
-          <button key={c.id} onClick={()=>setCompSel(c.id)}
+          <button key={c.id} onClick={()=>setRutaTor([c.id])}
             style={{padding:'.5rem 1.1rem',borderRadius:8,border:'1.5px solid var(--borde)',
               background:'var(--fondo-alt)',cursor:'pointer',fontWeight:600,fontSize:'.9rem'}}>
             {c.nombre}
@@ -19742,7 +19781,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
   return (
     <div>
       <div style={{marginBottom:'.5rem', display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap'}}>
-        <button onClick={()=>{setCompSel(null);setFases([]);setGrupos([]);setPartidos([]);setVistaT('fases');}}
+        <button onClick={()=>{setFases([]);setGrupos([]);setPartidos([]);setRutaTor([]);}}
           style={{padding:'.28rem .7rem',borderRadius:7,border:'1.5px solid var(--borde)',
             background:'var(--fondo-alt)',cursor:'pointer',fontSize:'.82rem'}}>
           ← Torneos
@@ -19852,9 +19891,9 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
               const on = id === 'general' ? vistaGeneral : !vistaGeneral && id === compSel;
               return (
                 <button key={id} onClick={() => {
-                          if (id === 'general') { setVistaT('general'); return; }
-                          if (vistaT === 'general') setVistaT('fases');
-                          if (id !== compSel) { setFases([]); setGrupos([]); setPartidos([]); setCruces([]); setCompSel(id); }
+                          if (id === 'general') { setRutaTor([compSel, 'general']); return; }
+                          if (id !== compSel) { setFases([]); setGrupos([]); setPartidos([]); setCruces([]); }
+                          setRutaTor(vistaT === 'general' || vistaT === 'fases' ? [id] : [id, vistaT]);
                         }}
                   style={{padding:'.3rem .8rem', borderRadius:16, fontSize:'.8rem', cursor:'pointer', fontWeight: on ? 700 : 500,
                           border:`1.5px solid ${on ? '#0d6efd' : 'var(--borde)'}`,
@@ -19868,7 +19907,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
         {!vistaGeneral && fases.length > 0 && (
           <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem'}}>
             {[['fases', '🏆 Competición'], ['stats', '📊 Estadísticas'], ['pred', '🔮 Predicción']].map(([k, t]) => (
-              <button key={k} onClick={() => setVistaT(k)}
+              <button key={k} onClick={() => setRutaTor(k === 'fases' ? [compSel] : [compSel, k])}
                 style={{padding:'.3rem .8rem', borderRadius:7, fontSize:'.82rem', cursor:'pointer', fontWeight: vistaT === k ? 700 : 500,
                         border:`1.5px solid ${vistaT === k ? 'var(--verde)' : 'var(--borde)'}`,
                         background: vistaT === k ? 'rgba(40,167,69,.12)' : 'var(--fondo-alt)', color:'var(--texto)'}}>
@@ -20079,7 +20118,9 @@ function LogrosVista({ federacion, participantes }) {
   const [progreso,     setProgreso]     = useState(null); // participante_id → { categoria: valor }
   const [progresoAt,   setProgresoAt]   = useState(null); // fecha del último recálculo
   const [descAbiertas, setDescAbiertas] = useState(new Set()); // claves "participanteId_categoria"
-  const [vistaLogros, setVistaLogros] = useState('tarjetas'); // 'tarjetas' | 'tabla'
+  const [rutaLog, setRutaLog] = useRuta('Competiciones', ['logros']);    // #Competiciones/logros/tabla
+  const vistaLogros = rutaLog[0] === 'tabla' ? 'tabla' : 'tarjetas';
+  const setVistaLogros = v => setRutaLog(v === 'tarjetas' ? [] : [v]);
   const [temaSel,     setTemaSel]     = useState('todos');    // 'todos' | id de LOGROS_TEMAS
 
   const toggleDesc = (key) => {
@@ -20944,7 +20985,9 @@ function ClasificacionQuiniela({ resultados, participantes, miParticipanteId, co
 function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin }) {
   const fedId = federacion?.id;
   const jornadaActual = federacion?.jornada_actual || 1;
-  const [tab, setTab]                 = useState('jornada');
+  const [rutaQ, setRutaQ] = useRuta('Competiciones', ['quiniela']);     // #Competiciones/quiniela/clasificacion
+  const tab = ['clasificacion', 'control'].includes(rutaQ[0]) ? rutaQ[0] : 'jornada';
+  const setTab = t => setRutaQ(t === 'jornada' ? [] : [t]);
   const [lista, setLista]             = useState([]);     // quinielas existentes {id, jornada, estado}
   const [delegados, setDelegados]     = useState([]);
   const [jornada, setJornada]         = useState(jornadaActual);
@@ -21802,7 +21845,9 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const [vistaLocal, setVistaLocal] = useState('temporadas');
   const vista = onVistaRuta ? (['temporadas', 'vitrina', 'records', 'historica'].includes(vistaRuta) ? vistaRuta : 'temporadas') : vistaLocal;
   const setVista = v => onVistaRuta ? onVistaRuta(v) : setVistaLocal(v);
-  const [modoHist, setModoHist] = useState('tabla');
+  const [rutaHist, setRutaHist] = useRuta('Competiciones', ['palmares', 'historica']);   // …/historica/mapa
+  const modoHist = ['mapa', 'evolucion'].includes(rutaHist[0]) ? rutaHist[0] : 'tabla';
+  const setModoHist = m => setRutaHist(m === 'tabla' ? [] : [m]);
   const [cuadroAbierto, setCuadroAbierto] = useState(true);
   const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);   // tabla o mapa (clasificación histórica)
   const [abierto, setAbierto] = useState(null);
@@ -22576,11 +22621,12 @@ function App() {
   const [ruta, setRuta]   = useState(hashInicial?.ruta || []);
   const ultimaRuta = useRef(hashInicial ? { [hashInicial.v]: hashInicial.ruta } : {});   // vista → última subpestaña
   // Sin ruta, vuelve a la última subpestaña que se usó en esa vista.
-  const navegarA = (v, r) => {
-    const rr = r ?? ultimaRuta.current[v] ?? [];
+  const navegarA = (v, r, reemplazar = false) => {
+    const rr = (r ?? ultimaRuta.current[v] ?? []).filter(x => x != null && x !== '');
     ultimaRuta.current[v] = rr;
     setVista(v); setRuta(rr);
-    window.location.hash = [v, ...rr].map(encodeURIComponent).join('/');
+    const h = '#' + [v, ...rr].map(encodeURIComponent).join('/');
+    if (reemplazar) history.replaceState(null, '', h); else window.location.hash = h;
   };
   const [menuCuenta, setMenuCuenta] = useState(false);   // menú de cuenta (móvil)
   const [participantes, setParticipantes]   = useState([]);
@@ -22896,6 +22942,7 @@ function App() {
       )}
 
       <main>
+      <RutaCtx.Provider value={{ vista, ruta, navegar: navegarA }}>
         {(vista === 'Alineación' || vista === 'Mi Plantilla') && (
           <div className="subtabs-vista">
             <button className={`tab ${vista === 'Alineación' ? 'active' : ''}`} onClick={() => navegarA('Alineación')}>📋 Alineación</button>
@@ -22951,7 +22998,7 @@ function App() {
         {(vista === 'Tablón' || vista === 'Ayuda') && (
           <Tablon federacionId={federacion?.id} isAdmin={isAdmin} isModerador={isModerador}
                   ayuda={<Ayuda isAdmin={isAdmin} maxJugadores={federacion?.max_jugadores ?? 14} pctVenta={federacion?.pct_venta_mercado ?? 100} />}
-                  tabAyuda={vista === 'Ayuda'} onTabAyuda={a => { if (a !== (vista === 'Ayuda')) navegarA(a ? 'Ayuda' : 'Tablón'); }}
+                  tabAyuda={vista === 'Ayuda'} onTabAyuda={(a, t) => navegarA(a ? 'Ayuda' : 'Tablón', a ? undefined : (t && t !== 'anuncios' ? [t] : []))}
                   miNombre={participantes.find(p => p.id === session?.participante_id)?.nombre}
                   miParticipanteId={session?.participante_id}
                   mensajesHabilitados={federacion?.mensajes_tablon_habilitados ?? true}
@@ -22968,6 +23015,7 @@ function App() {
                         actorNombre={participantes.find(p => p.id === session?.participante_id)?.nombre || (isAdmin ? 'Admin' : 'Moderador')} />
           </ErrorBoundary>
         )}
+      </RutaCtx.Provider>
       </main>
     </>
   );
@@ -23816,8 +23864,12 @@ async function trasCalcularJornadaH2H({ federacion, participantes, partidos, vue
 
 // ── LIGA H2H (usuario) ─────────────────────────────────────────
 function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
-  const [tab,              setTab]             = useState('clasificacion');
-  const [subTabClasif,     setSubTabClasif]     = useState('general');
+  // #Competiciones/h2h/<pestaña>/<subpestaña de la clasificación>
+  const [rutaH2H, setRutaH2H] = useRuta('Competiciones', ['h2h']);
+  const tab = ['calendario', 'estadisticas', 'prediccion'].includes(rutaH2H[0]) ? rutaH2H[0] : 'clasificacion';
+  const subTabClasif = tab === 'clasificacion' && /^(local|visitante|neutro|historial|ult\d+)$/.test(rutaH2H[1] || '') ? rutaH2H[1] : 'general';
+  const setTab = t => setRutaH2H([t]);
+  const setSubTabClasif = k => setRutaH2H(k === 'general' ? ['clasificacion'] : ['clasificacion', k]);
   const [partidos,         setPartidos]         = useState([]);
   const [jornada,          setJornada]          = useState(federacion?.jornada_h2h_actual || 1);
   const [jornadaHistorial, setJornadaHistorial] = useState(federacion?.jornada_h2h_actual || 1);

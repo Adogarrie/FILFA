@@ -5177,7 +5177,7 @@ function SincronizarLaLiga({ cat, todos, vinc, sugeridos, actorNombre, onAplicad
     return `✅ ${lista.length} traspaso(s) aplicados.`;
   };
   const aplicarBajas = async lista => {
-    if (!confirm(`¿Dar de baja a ${lista.length} jugador(es) en todas las ligas?\nSalen de plantillas, pujas y fichajes pendientes; cada dueño recupera su valor de mercado (y los fichajes pendientes, lo pagado). El historial de puntos se conserva.`)) return null;
+    if (!await confirmar({ titulo: 'Dar de baja jugadores', boton: 'Dar de baja', peligro: true }, `¿Dar de baja a ${lista.length} jugador(es) en todas las ligas?\nSalen de plantillas, pujas y fichajes pendientes; cada dueño recupera su valor de mercado (y los fichajes pendientes, lo pagado). El historial de puntos se conserva.`)) return null;
     let reemb = 0;
     for (const x of lista) {
       const { data, error } = await sb.rpc('baja_jugador_catalogo', { p_jugador_id: x.j.id, p_actor: actorNombre || null });
@@ -5666,7 +5666,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       if (!datos?.puntos?.length) { setImportLF({ error: `LaLiga Fantasy aún no tiene puntos de la J${jornada}.` }); return; }
       const r = puntosLaLigaParaJugadores(jugadores.filter(j => !aplazados.has(j.id)), datos.puntos, vinculos);
       const distintos = Object.entries(r.pts).filter(([id, v]) => (ptsJug[id] ?? '') !== '' && Number(ptsJug[id]) !== v).length;
-      if (distintos && !window.confirm(`${distintos} jugador(es) ya tienen otros puntos en J${jornada}. ¿Sustituirlos por los de LaLiga Fantasy?`)) { setImportLF(null); return; }
+      if (distintos && !await confirmar({ titulo: 'Sustituir puntos', boton: 'Sustituir', peligro: true }, `${distintos} jugador(es) ya tienen otros puntos en J${jornada}. ¿Sustituirlos por los de LaLiga Fantasy?`)) { setImportLF(null); return; }
       setPtsJug(p => ({ ...p, ...Object.fromEntries(Object.entries(r.pts).map(([id, v]) => [id, String(v)])) }));
       setImportLF({ ...r, importados: new Set(Object.keys(r.pts)), sinVincularIds: new Set(r.sinVincular.map(j => j.id)) });
     } catch (e) { setImportLF({ error: e.message }); }
@@ -5682,7 +5682,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       .map(([jid, v]) => ({ jugador_id: jid, jornada, federacion_id: federacion?.id, pts: Number(v) || 0 }));
     if (rows.length > 0) {
       const { error } = await sb.from('puntos_jugador').upsert(rows, { onConflict: 'jugador_id,jornada,federacion_id' });
-      if (error) { alert('Error: ' + error.message); setGuardando(false); return; }
+      if (error) { avisar('Error: ' + error.message); setGuardando(false); return; }
     }
 
     // 2. Recalcular totales de cada equipo fantasy (aplicando sustituciones y comodines)
@@ -5751,7 +5751,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       if (partsSinAli.length > 0) {
         const { porEquipo, error: errHer } = await cargarAlineacionesHeredadas(partsSinAli, jornada);
         if (errHer) {
-          alert('Puntos de jugadores guardados, pero no se han podido leer las alineaciones heredadas y los totales de equipo no se han actualizado. Vuelve a guardar.\n' + errHer.message);
+          avisar('Puntos de jugadores guardados, pero no se han podido leer las alineaciones heredadas y los totales de equipo no se han actualizado. Vuelve a guardar.\n' + errHer.message);
           setGuardando(false); return;
         }
         Object.entries(porEquipo).forEach(([pid, { filas }]) => {
@@ -5836,22 +5836,22 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       const huerfanos = aplPend.filter(a => !visibles.has(a.jugador_id));
       const listar = arr => arr.map(a => `• ${a.jugadores?.nombre || '?'} (${a.jugadores?.equipo || '?'})`).join('\n');
       if (huerfanos.length < aplPend.length) {
-        alert(`No se puede cerrar: hay jugadores aplazados pendientes en esta jornada:\n${listar(aplPend.filter(a => visibles.has(a.jugador_id)))}\n\nQuita el aplazado de su equipo cuando tengan sus puntos.`);
+        avisar(`No se puede cerrar: hay jugadores aplazados pendientes en esta jornada:\n${listar(aplPend.filter(a => visibles.has(a.jugador_id)))}\n\nQuita el aplazado de su equipo cuando tengan sus puntos.`);
         return;
       }
-      if (!window.confirm(`Hay ${huerfanos.length} jugador(es) marcados como aplazados en J${jornada} que ya no están en ninguna plantilla (por eso no aparecen en esta pantalla):\n${listar(huerfanos)}\n\n¿Quitar esas marcas y continuar con el cierre?`)) return;
+      if (!await confirmar({ titulo: 'Aplazados sin plantilla', boton: 'Quitar marcas y cerrar' }, `Hay ${huerfanos.length} jugador(es) marcados como aplazados en J${jornada} que ya no están en ninguna plantilla (por eso no aparecen en esta pantalla):\n${listar(huerfanos)}\n\n¿Quitar esas marcas y continuar con el cierre?`)) return;
       const { error: errApl } = await sb.from('jugadores_aplazados').delete().in('id', huerfanos.map(a => a.id));
-      if (errApl) { alert('Error al quitar los aplazados: ' + errApl.message); return; }
+      if (errApl) { avisar('Error al quitar los aplazados: ' + errApl.message); return; }
     }
     const { data: ptsCheck } = await sb.from('puntos_jugador')
       .select('jugador_id').eq('jornada', jornada).eq('federacion_id', federacion.id).limit(1);
-    if (!ptsCheck?.length) { alert('No se puede cerrar: no hay puntos introducidos para esta jornada.'); return; }
+    if (!ptsCheck?.length) { avisar('No se puede cerrar: no hay puntos introducidos para esta jornada.'); return; }
     // Liga FILFA que se juega con esta jornada (para la crónica).
     const ligaFilfa = await ligaFilfaDeJornada(federacion, jornada);
     const avisoFilfa = ligaFilfa?.pendientes.length
       ? `\n\n⚠️ Sin calcular en la Liga FILFA: ${unirConY(ligaFilfa.pendientes)}. La crónica de la jornada se publica al cerrar y no incluirá sus resultados; si quieres que salgan, calcúlala antes con «⚡ Calcular partidos J${jornada}».`
       : '';
-    if (!window.confirm(`¿Cerrar y archivar J${jornada}?\nSe usarán los puntos YA GUARDADOS (lo que no hayas guardado no cuenta).\nLas alineaciones quedarán archivadas como registro histórico.\nSi hace falta, podrás corregir datos desde aquí o re-abrir la jornada.${avisoFilfa}`)) return;
+    if (!await confirmar({ titulo: 'Cerrar jornada', boton: 'Cerrar y archivar' }, `¿Cerrar y archivar J${jornada}?\nSe usarán los puntos YA GUARDADOS (lo que no hayas guardado no cuenta).\nLas alineaciones quedarán archivadas como registro histórico.\nSi hace falta, podrás corregir datos desde aquí o re-abrir la jornada.${avisoFilfa}`)) return;
     setCerrando(true);
     const [{ data: alis }, { data: ptsData }, { data: clasData }, { data: jugsData }, { data: subsData },
            { data: capsData }, { data: comsData }] = await Promise.all([
@@ -5879,7 +5879,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
     const partsSinAliSnap = partIds.filter(pid => !alisByPart[pid]);
     if (partsSinAliSnap.length > 0) {
       const { porEquipo, error: errHer } = await cargarAlineacionesHeredadas(partsSinAliSnap, jornada);
-      if (errHer) { setCerrando(false); alert('Error al leer las alineaciones heredadas: ' + errHer.message); return; }
+      if (errHer) { setCerrando(false); avisar('Error al leer las alineaciones heredadas: ' + errHer.message); return; }
       Object.entries(porEquipo).forEach(([pid, { filas }]) => { alisByPart[pid] = filas; });
     }
 
@@ -5909,7 +5909,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
     });
     const { error } = await sb.from('alineaciones_snapshot').upsert(snapshots, { onConflict: 'federacion_id,participante_id,jornada' });
     setCerrando(false);
-    if (error) { alert('Error al cerrar: ' + error.message); return; }
+    if (error) { avisar('Error al cerrar: ' + error.message); return; }
     publicar(federacion.id, 'admin', `J${jornada} cerrada. Alineaciones archivadas como historial definitivo.`, actorNombre);
     const { data: snaps2 } = await sb.from('alineaciones_snapshot')
       .select('participante_id, participante_nombre, datos, puntos_totales, cerrada_at')
@@ -5937,7 +5937,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
   };
 
   const reabrirJornada = async () => {
-    if (!window.confirm(`¿Re-abrir J${jornada}?\nLos snapshots se borrarán. Si algún jugador fue eliminado desde el cierre, esos datos relacionales pueden estar incompletos.`)) return;
+    if (!await confirmar({ titulo: 'Re-abrir jornada', boton: 'Re-abrir', peligro: true }, `¿Re-abrir J${jornada}?\nLos snapshots se borrarán. Si algún jugador fue eliminado desde el cierre, esos datos relacionales pueden estar incompletos.`)) return;
     await sb.from('alineaciones_snapshot').delete().eq('federacion_id', federacion.id).eq('jornada', jornada);
     setJornadaCerrada(false); setSnapshotsMap({}); setSnapshotEditPid(null);
     publicar(federacion.id, 'admin', `J${jornada} re-abierta. Los datos vuelven a ser editables.`, actorNombre);
@@ -5974,7 +5974,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       const lista = plan.resumen.map(x => `• ${x.nombre}: ${x.porPuntos ? 'puntos de los grupos'
         : plural(x.n, 'partido') + (x.recalculados ? ` (${x.recalculados} con resultado, se recalcula${x.recalculados === 1 ? '' : 'n'})` : '')}`).join('\n');
       const avisoApl = aplazados.size ? `\n\n⚠️ Hay ${aplazados.size} jugador(es) aplazados: vuelve a calcular cuando tengan sus puntos.` : '';
-      if (!window.confirm(`¿Calcular los partidos de la J${j}?\n\n${lista}\n\nSe usan los puntos YA GUARDADOS (lo que no hayas guardado no cuenta).${avisoApl}`)) { setCalcPartidos(null); return; }
+      if (!await confirmar({ titulo: 'Calcular partidos', boton: 'Calcular' }, `¿Calcular los partidos de la J${j}?\n\n${lista}\n\nSe usan los puntos YA GUARDADOS (lo que no hayas guardado no cuenta).${avisoApl}`)) { setCalcPartidos(null); return; }
       const r = await ejecutarCalculoJornada(plan, { federacion, participantes, esAdmin: !isModerador });
       // Resultados de la jornada al portapapeles, para pegarlos en WhatsApp.
       const texto = await textoEnDirectoJornada(plan, { federacion, participantes, guardados: true });
@@ -6047,7 +6047,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
       await sb.from('clasificacion').upsert({ participante_id: snapshotEditPid, jornada, puntos_jornada: puntos_totales }, { onConflict: 'participante_id,jornada' });
     }
     setGuardandoEdit(false);
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     setSnapshotEditPid(null);
     const { data: snaps2 } = await sb.from('alineaciones_snapshot')
       .select('participante_id, participante_nombre, datos, puntos_totales, cerrada_at')
@@ -9182,7 +9182,7 @@ function AdminPresupuestos({ participantes, federacion, actorNombre }) {
     const val = parseFloat(valores[pid]) * 1_000_000;
     if (isNaN(val)) return;
     const { error } = await sb.from('participantes').update({ presupuesto: val }).eq('id', pid);
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     const equipo = participantes.find(p => p.id === pid)?.nombre;
     publicar(federacion?.id, 'admin', `AJUSTE DE CUENTAS: Presupuesto de ${equipo} modificado a ${fmt(val)}.`, actorNombre);
     setGuardado(pid);
@@ -9242,7 +9242,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
     const activosCount = plantilla.filter(p => !p.lesionado).length;
     const liberar   = activosCount >= maxJug ? (liberarSel[pend.id] || '') : null;
     if (activosCount >= maxJug && !liberar) {
-      alert(`El equipo tiene la plantilla llena (${maxJug} activos). Selecciona qué jugador liberar primero.`);
+      avisar(`El equipo tiene la plantilla llena (${maxJug} activos). Selecciona qué jugador liberar primero.`);
       return;
     }
     setProcesando(pend.id);
@@ -9260,7 +9260,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
         no_autorizado:                   'No tienes permiso para realizar esta acción.',
         portero_ya_en_plantilla:         'El equipo ya tiene portero activo. Selecciona el portero actual como jugador a liberar.',
       };
-      alert(msgs[error.message] || 'Error: ' + error.message);
+      avisar(msgs[error.message] || 'Error: ' + error.message);
       return;
     }
     const jug = pend.jugadores;
@@ -9280,7 +9280,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
         `Se reembolsará el ${pct}% del traspaso (${refund}).\n` +
         `El jugador volverá a ${pend.origen?.nombre || 'su equipo de origen'} si tiene plaza libre, o quedará libre.`
       : `¿Anular el fichaje pendiente de ${nom} para ${pend.participantes?.nombre}?\nSe reembolsará el ${pct}% del precio pagado (${refund}).`;
-    if (!confirm(msg)) return;
+    if (!await confirmar({ titulo: 'Anular fichaje pendiente', boton: 'Anular', peligro: true }, msg)) return;
     setProcesando(pend.id);
     if (esTraspaso) {
       const { data, error } = await sb.rpc('anular_traspaso_pendiente', {
@@ -9288,14 +9288,14 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
         p_federacion_id: federacion?.id,
       });
       setProcesando(null);
-      if (error || !data?.ok) { alert('Error: ' + (error?.message || data?.error || 'desconocido')); return; }
+      if (error || !data?.ok) { avisar('Error: ' + (error?.message || data?.error || 'desconocido')); return; }
     } else {
       const { error } = await sb.rpc('anular_fichaje_pendiente', {
         p_pendiente_id:  pend.id,
         p_federacion_id: federacion?.id,
       });
       setProcesando(null);
-      if (error) { alert('Error: ' + error.message); return; }
+      if (error) { avisar('Error: ' + error.message); return; }
     }
     publicar(federacion?.id, 'admin', `Fichaje de ${nom} para ${pend.participantes?.nombre} anulado`, actorNombre);
     cargar();
@@ -9470,7 +9470,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
         jugador_ya_fichado:         'Este jugador ya ha sido fichado por otro equipo.',
         limite_duplicados_alcanzado:'Se ha alcanzado el número máximo de equipos permitidos para este jugador.',
       };
-      alert(msgs[error.message] || 'Error al resolver la puja: ' + error.message);
+      avisar(msgs[error.message] || 'Error al resolver la puja: ' + error.message);
       setResolviendo(null);
       return;
     }
@@ -9498,7 +9498,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
     const partIds = participantes.map(p => p.id);
     const { error } = await sb.from('pujas').update({ resuelta: true, ganadora: false })
       .eq('jugador_id', jugadorId).in('participante_id', partIds);
-    if (error) { alert('Error al descartar pujas: ' + error.message); return; }
+    if (error) { avisar('Error al descartar pujas: ' + error.message); return; }
     setResueltos(prev => new Set([...prev, jugadorId]));
     cargar();
     cargarHistorial();
@@ -9725,7 +9725,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     if (!sb || !federacion) return;
     const { error } = await sb.from('federaciones')
       .update({ [campo]: valor }).eq('id', federacion.id);
-    if (error) { alert('Error al guardar: ' + error.message); return; }
+    if (error) { avisar('Error al guardar: ' + error.message); return; }
     setEstado(valor);
     onFederacionUpdate({ ...federacion, [campo]: valor });
     if (CAMPO_LOG[campo]) publicar(federacion.id, 'admin', CAMPO_LOG[campo](valor), actorNombre);
@@ -9738,7 +9738,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     const val = horaCierre || null;
     const { error } = await sb.from('federaciones')
       .update({ hora_cierre_pujas: val }).eq('id', federacion.id);
-    if (error) { alert('Error al guardar: ' + error.message); return; }
+    if (error) { avisar('Error al guardar: ' + error.message); return; }
     onFederacionUpdate({ ...federacion, hora_cierre_pujas: val });
     publicar(federacion.id, 'admin', val ? `Hora de cierre automático de pujas fijada a las ${val}` : 'Hora de cierre automático de pujas desactivada', actorNombre);
     setMsg('Guardado');
@@ -9751,7 +9751,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     setPctVenta(val);
     const { error } = await sb.from('federaciones')
       .update({ pct_venta_mercado: val }).eq('id', federacion.id);
-    if (error) { alert('Error al guardar: ' + error.message); return; }
+    if (error) { avisar('Error al guardar: ' + error.message); return; }
     onFederacionUpdate({ ...federacion, pct_venta_mercado: val });
     setMsg('Guardado');
     setTimeout(() => setMsg(''), 2500);
@@ -9760,7 +9760,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
 
   const limpiarYDesactivar = async () => {
     if (!sb || !federacion) return;
-    const ok = window.confirm(
+    const ok = await confirmar({ titulo: 'Desactivar duplicados', boton: 'Limpiar y desactivar', peligro: true }, 
       'Al desactivar los jugadores duplicados se realizará una limpieza automática:\n\n' +
       '· Se eliminará de cada plantilla toda copia extra del mismo jugador, conservando la primera en ficharse.\n' +
       '· El precio de compra se devolverá al presupuesto de cada equipo afectado.\n\n' +
@@ -9773,7 +9773,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     setLimpiando(false);
     if (error) {
       setMsg('');
-      alert('Error al limpiar duplicados: ' + error.message);
+      avisar('Error al limpiar duplicados: ' + error.message);
       return;
     }
     const { afectados, reembolsado } = data || {};
@@ -9792,7 +9792,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     const subeUmbral = vm > oldVm;
 
     if (subeUmbral) {
-      const ok = window.confirm(
+      const ok = await confirmar({ titulo: 'Subir umbral de duplicados', boton: 'Subir umbral', peligro: true }, 
         `Al subir el umbral a ${fmt(vm)}, los jugadores con valor inferior que estén duplicados perderán sus copias extra.\n\n` +
         'Solo se conservará la primera copia fichada. El precio de compra se devolverá al presupuesto de cada equipo afectado.\n\n' +
         '¿Continuar?'
@@ -9803,7 +9803,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
     setDuplValorMin(vm); setDuplMax(mx);
     const { error } = await sb.from('federaciones')
       .update({ duplicados_valor_min: vm, duplicados_max: mx }).eq('id', federacion.id);
-    if (error) { alert('Error al guardar: ' + error.message); return; }
+    if (error) { avisar('Error al guardar: ' + error.message); return; }
     onFederacionUpdate({ ...federacion, duplicados_valor_min: vm, duplicados_max: mx });
 
     if (subeUmbral) {
@@ -9813,7 +9813,7 @@ function AdminMercado({ federacion, onFederacionUpdate, actorNombre }) {
         p_nuevo_valor_min: vm,
       });
       if (errRpc) {
-        alert('Configuración guardada, pero error al limpiar duplicados: ' + errRpc.message);
+        avisar('Configuración guardada, pero error al limpiar duplicados: ' + errRpc.message);
         setMsg(''); return;
       }
       const { afectados, reembolsado } = data || {};
@@ -10076,8 +10076,8 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
     if (resetConfirmNombre !== federacion?.nombre || reseteando) return;
     const datosPal = datosCierrePalmares(cierrePal);
     if (cierrePal?.guardar) {
-      if (!datosPal) { alert('Espera a que termine de calcularse el palmarés.'); return; }
-      if (!datosPal.temporada) { alert(PALMARES_ERRORES.palmares_sin_temporada); return; }
+      if (!datosPal) { avisar('Espera a que termine de calcularse el palmarés.'); return; }
+      if (!datosPal.temporada) { avisar(PALMARES_ERRORES.palmares_sin_temporada); return; }
     }
     setReseteando(true);
     // Con palmarés: se guarda y se reinicia en la misma transacción (si algo falla, no cambia nada).
@@ -10085,7 +10085,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
       ? await sb.rpc('cerrar_temporada', { p_federacion_id: federacion.id, p_datos: datosPal })
       : await sb.rpc('reiniciar_federacion', { p_federacion_id: federacion.id });
     setReseteando(false);
-    if (error) { alert(datosPal ? errorPalmares(error) : 'Error: ' + error.message); return; }
+    if (error) { avisar(datosPal ? errorPalmares(error) : 'Error: ' + error.message); return; }
     if (datosPal) {
       limpiarCachePalmares(federacion.id);
       await publicar(federacion.id, 'palmares', textoPalmaresTemporada(datosPal.temporada, datosPal.competiciones));
@@ -10113,7 +10113,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
     setJornada('1');
     onFederacionUpdate({ ...federacion, jornada_actual: 1, ...(errIni ? {} : { temporada_inicio }) });
     await publicar(federacion.id, 'reinicio', 'La temporada ha sido reiniciada. Plantillas, clasificaciones y H2H han sido borrados. ¡Comienza una nueva temporada!');
-    alert('Temporada reiniciada. Los presupuestos han sido restaurados y la jornada reseteada a 1.');
+    avisar('Temporada reiniciada. Los presupuestos han sido restaurados y la jornada reseteada a 1.');
   };
 
   const copiar = () => {
@@ -10133,7 +10133,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
       .update({ nombre: nuevoNombre, presupuesto_inicial: nuevoPresup, jornada_actual: nuevaJornada, max_jugadores: nuevoMaxJug })
       .eq('id', federacion.id)
       .select().single();
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     onFederacionUpdate(data);
     const cambios = [];
     if (nuevoNombre  !== federacion.nombre)                        cambios.push(`nombre → "${nuevoNombre}"`);
@@ -10168,7 +10168,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
       comodin_banquillo_torneo_ids:    scopeBanquillo.torneo ? torneosBanquillo : [],
     };
     const { error, data } = await sb.from('federaciones').update(updates).eq('id', federacion.id).select().single();
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     onFederacionUpdate(data);
     setMsgComodin('Guardado');
     setTimeout(() => setMsgComodin(''), 2500);
@@ -10258,17 +10258,17 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
                 <td style={{textAlign:'right'}}>
                   <button disabled={eliminando === p.id}
                           onClick={async () => {
-                            if (!confirm(`¿Eliminar "${p.nombre}"? Se borrará también su plantilla, alineaciones, pujas e historial de puntos.`)) return;
+                            if (!await confirmar({ titulo: 'Eliminar equipo', boton: '🗑️ Eliminar', peligro: true }, `¿Eliminar "${p.nombre}"? Se borrará también su plantilla, alineaciones, pujas e historial de puntos.`)) return;
                             setEliminando(p.id);
                             const { error, count } = await sb.from('participantes')
                               .delete({ count: 'exact' }).eq('id', p.id);
                             setEliminando(null);
                             if (error) {
-                              alert('Error al eliminar: ' + error.message);
+                              avisar('Error al eliminar: ' + error.message);
                               return;
                             }
                             if (!count) {
-                              alert('No se ha podido eliminar el equipo. Puede que falten permisos (RLS) en Supabase — revisa que se haya ejecutado supabase_admin_liga.sql.');
+                              avisar('No se ha podido eliminar el equipo. Puede que falten permisos (RLS) en Supabase — revisa que se haya ejecutado supabase_admin_liga.sql.');
                               return;
                             }
                             onParticipantesChange?.();
@@ -11565,7 +11565,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
       p_nuevo_estado:  nuevoEstado,
       p_federacion_id: federacion?.id,
     });
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     const nomJug = j.posicion === 'POR' ? `Portería ${j.equipo}` : j.nombre;
     if (data?.pendiente) {
       publicar(federacion?.id, 'admin', `${nomJug} marcado como disponible — pendiente de plaza por plantilla llena`, actorNombre);
@@ -11582,7 +11582,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
       { federacion_id: federacion.id, jugador_id: j.id, posicion: nuevaPos, posicion_alt: posAltActual },
       { onConflict: 'federacion_id,jugador_id' }
     );
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     const nomJug = j.nombre;
     publicar(federacion?.id, 'admin', `${nomJug}: posición cambiada de ${j.posicion} a ${nuevaPos}.`, actorNombre);
     setJugadores(prev => prev.map(p => p.id === j.id ? { ...p, posicion: nuevaPos, posicion_alt: posAltActual } : p));
@@ -11592,7 +11592,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
     const val = nuevaNac.trim() || null;
     if (val === (j.nacionalidad || null)) return;
     const { error } = await sb.from('jugadores').update({ nacionalidad: val }).eq('id', j.id);
-    if (error) { alert(errorCatalogo(error)); return; }
+    if (error) { avisar(errorCatalogo(error)); return; }
     setJugadores(prev => prev.map(p => p.id === j.id ? { ...p, nacionalidad: val } : p));
   };
 
@@ -11602,7 +11602,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
       { federacion_id: federacion.id, jugador_id: j.id, posicion_alt: val },
       { onConflict: 'federacion_id,jugador_id' }
     );
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     const nomJug = j.posicion === 'POR' ? `Portería ${j.equipo}` : j.nombre;
     publicar(federacion?.id, 'admin',
       val
@@ -11687,30 +11687,30 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
 
   const borrar = async (j) => {
     const nomJug = j.posicion === 'POR' ? `Portería ${j.equipo}` : j.nombre;
-    if (!confirm(`¿Eliminar definitivamente a "${nomJug}" (${j.equipo}) de TODAS las ligas?\nSe borrará también de plantillas, alineaciones y pujas, sin reembolso.\nSi tiene historial de puntos, usa "Dar de baja" en su lugar.`)) return;
+    if (!await confirmar({ titulo: 'Eliminar jugador', boton: 'Eliminar definitivamente', peligro: true }, `¿Eliminar definitivamente a "${nomJug}" (${j.equipo}) de TODAS las ligas?\nSe borrará también de plantillas, alineaciones y pujas, sin reembolso.\nSi tiene historial de puntos, usa "Dar de baja" en su lugar.`)) return;
     setBorrando(j.id);
     const { error } = await sb.from('jugadores').delete().eq('id', j.id);
     setBorrando(null);
-    if (error) { alert(errorCatalogo(error) + '\n\nSi el jugador tiene alineaciones históricas usa el botón "Dar de baja".'); return; }
+    if (error) { avisar(errorCatalogo(error) + '\n\nSi el jugador tiene alineaciones históricas usa el botón "Dar de baja".'); return; }
     publicar(federacion?.id, 'admin', `Jugador eliminado: ${nomJug} (${j.equipo}).`, actorNombre);
     cargarJugadores();
   };
 
   const darDeBaja = async (j) => {
     const nomJug = j.posicion === 'POR' ? `Portería ${j.equipo}` : j.nombre;
-    if (!confirm(`¿Dar de baja a "${nomJug}" (${j.equipo}) en TODAS las ligas?\nSale de plantillas, pujas y fichajes pendientes; cada dueño recupera su valor de mercado (y los fichajes pendientes, lo pagado), publicado en su Tablón.\nEl historial de puntos y alineaciones se conservará.`)) return;
+    if (!await confirmar({ titulo: 'Dar de baja jugador', boton: 'Dar de baja', peligro: true }, `¿Dar de baja a "${nomJug}" (${j.equipo}) en TODAS las ligas?\nSale de plantillas, pujas y fichajes pendientes; cada dueño recupera su valor de mercado (y los fichajes pendientes, lo pagado), publicado en su Tablón.\nEl historial de puntos y alineaciones se conservará.`)) return;
     setBorrando(j.id);
     const { error } = await sb.rpc('baja_jugador_catalogo', { p_jugador_id: j.id, p_actor: actorNombre || null });
     setBorrando(null);
-    if (error) { alert(errorCatalogo(error)); return; }
+    if (error) { avisar(errorCatalogo(error)); return; }
     cargarJugadores();
   };
 
   const reactivar = async (j) => {
     const nomJug = j.posicion === 'POR' ? `Portería ${j.equipo}` : j.nombre;
-    if (!confirm(`¿Reactivar a "${nomJug}"? Volverá a estar disponible en el mercado.`)) return;
+    if (!await confirmar({ titulo: 'Reactivar jugador', boton: 'Reactivar' }, `¿Reactivar a "${nomJug}"? Volverá a estar disponible en el mercado.`)) return;
     const { error } = await sb.from('jugadores').update({ baja: false }).eq('id', j.id);
-    if (error) { alert(errorCatalogo(error)); return; }
+    if (error) { avisar(errorCatalogo(error)); return; }
     const { error: eP } = await sb.rpc('publicar_en_federaciones', { p_texto: `${nomJug} (${j.equipo}) vuelve a estar disponible.`, p_actor: actorNombre || null });
     if (eP) publicar(federacion?.id, 'admin', `${nomJug} (${j.equipo}) reactivado.`, actorNombre);
     cargarJugadores();
@@ -12202,7 +12202,7 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
   const cambiarEstado = async (id, nuevoEstado) => {
     const cesion = cesiones.find(c => c.id === id);
     const { error } = await sb.from('cesiones').update({ estado: nuevoEstado }).eq('id', id);
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     if (cesion) {
       const nomJug = nombreJugador(cesion.jugadores?.nombre, cesion.jugadores?.posicion, cesion.jugadores?.equipo);
       const nomEq  = cesion.participante?.nombre;
@@ -12213,9 +12213,9 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
   };
 
   const borrar = async (id) => {
-    if (!confirm('¿Eliminar esta cesión definitivamente?')) return;
+    if (!await confirmar({ titulo: 'Eliminar cesión', boton: 'Eliminar', peligro: true }, '¿Eliminar esta cesión definitivamente?')) return;
     const { error } = await sb.from('cesiones').delete().eq('id', id);
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     cargar();
   };
 
@@ -12519,7 +12519,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
     if (noJugo.size > 0) {
       const rows = [...noJugo].map(jid => ({ federacion_id: federacionId, jugador_id: jid, jornada }));
       const { error } = await sb.from('jornada_no_jugo').insert(rows);
-      if (error) { alert('Error al guardar no_jugo: ' + error.message); setGuardando(false); return; }
+      if (error) { avisar('Error al guardar no_jugo: ' + error.message); setGuardando(false); return; }
     }
 
     // 2. Persistir sustituciones_auto
@@ -12527,7 +12527,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
     if (subsPreview.length > 0) {
       const rows = subsPreview.map(s => ({ federacion_id: federacionId, jornada, ...s }));
       const { error } = await sb.from('sustituciones_auto').insert(rows);
-      if (error) { alert('Error al guardar sustituciones: ' + error.message); setGuardando(false); return; }
+      if (error) { avisar('Error al guardar sustituciones: ' + error.message); setGuardando(false); return; }
     }
 
     // 3. Recalcular clasificacion con sustituciones, capitán y comodines aplicados
@@ -15233,7 +15233,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     : /torneo_grupo_/.test(e.message) ? 'ese torneo no puede ser el principal.' : e.message;
   const cambiarPrincipal = async val => {
     const pr = val ? comps.find(c => String(c.id) === String(val)) : null;
-    if (pr && !confirm(`"${compAct?.nombre}" pasará a formar parte de "${pr.nombre}" como torneo de consolación (sin logros de Pasar ronda, Remontada, Campeón ni Finalista). ¿Continuar?`)) return;
+    if (pr && !await confirmar({ titulo: 'Convertir en consolación', boton: 'Continuar' }, `"${compAct?.nombre}" pasará a formar parte de "${pr.nombre}" como torneo de consolación (sin logros de Pasar ronda, Remontada, Campeón ni Finalista). ¿Continuar?`)) return;
     const orden = pr ? Math.max(0, ...gruposT.hijosDe(pr.id).map(c => c.orden_grupo ?? 0)) + 1 : 0;
     const cambio = { torneo_principal_id: pr ? pr.id : null, orden_grupo: orden };
     setBusy(true);
@@ -15308,7 +15308,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   };
   const toggleConsolacion = async () => {
     const v = !compAct?.consolacion;
-    if (v && !confirm('Torneo de consolación: no dará los logros "Pasar ronda", "Remontada", "Campeón" ni "Finalista" (las victorias y las tandas de penaltis sí cuentan). Los logros ya conseguidos no se quitan. ¿Continuar?')) return;
+    if (v && !await confirmar({ titulo: 'Torneo de consolación', boton: 'Marcar como consolación' }, 'Torneo de consolación: no dará los logros "Pasar ronda", "Remontada", "Campeón" ni "Finalista" (las victorias y las tandas de penaltis sí cuentan). Los logros ya conseguidos no se quitan. ¿Continuar?')) return;
     const { error } = await sb.from('competiciones').update({ consolacion: v }).eq('id', compSel);
     if (error) { flash('Error: ' + (/consolacion/.test(error.message) ? 'falta ejecutar supabase_torneo_consolacion.sql en Supabase.' : error.message)); return; }
     setComps(p => p.map(c => c.id === compSel ? { ...c, consolacion: v } : c));
@@ -15316,7 +15316,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   };
   // Renombrar: por RPC, para que la quiniela (que guarda el nombre como texto) siga cuadrando.
   const renombrarComp = async c => {
-    const nombre = window.prompt('Nuevo nombre del torneo', c.nombre)?.trim();
+    const nombre = (await pedirTexto({ titulo: 'Renombrar torneo', valor: c.nombre, boton: 'Renombrar' }))?.trim();
     if (!nombre || nombre === c.nombre) return;
     if (comps.some(o => o.id !== c.id && o.nombre.trim().toLowerCase() === nombre.toLowerCase())) { flash(`Error: ya hay un torneo llamado "${nombre}".`); return; }
     setBusy(true);
@@ -15334,7 +15334,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     publicar(fedId, 'admin', `Torneo renombrado: "${c.nombre}" → "${nombre}".`, actorNombre);
   };
   const borrarComp = async id => {
-    if (!confirm('¿Borrar competición y todo su contenido?')) return;
+    if (!await confirmar({ titulo: 'Borrar competición', boton: 'Borrar competición', peligro: true }, '¿Borrar competición y todo su contenido?')) return;
     const compNom = comps.find(c => c.id === id)?.nombre || 'Competición';
     await sb.from('competiciones').delete().eq('id', id);
     setComps(p => p.filter(c => c.id !== id));
@@ -15356,7 +15356,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     setBusy(false);
   };
   const borrarFase = async id => {
-    if (!confirm('¿Borrar fase y todos sus partidos?')) return;
+    if (!await confirmar({ titulo: 'Borrar fase', boton: 'Borrar fase', peligro: true }, '¿Borrar fase y todos sus partidos?')) return;
     await sb.from('fases_competicion').delete().eq('id', id);
     setFases(p => p.filter(f => f.id !== id));
     if (faseSel === id) setFaseSel(null);
@@ -15416,7 +15416,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     } finally { setBusy(false); }
   };
   const borrarGrupo = async gid => {
-    if (!confirm('¿Borrar grupo y sus partidos?')) return;
+    if (!await confirmar({ titulo: 'Borrar grupo', boton: 'Borrar grupo', peligro: true }, '¿Borrar grupo y sus partidos?')) return;
     await sb.from('grupos_competicion').delete().eq('id', gid);
     setGrupos(p => p.filter(g => g.id !== gid));
     setGMiembros(p => { const n = {...p}; delete n[gid]; return n; });
@@ -15438,7 +15438,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     if (miembros.length < 2) { flash('Mínimo 2 equipos'); return; }
     const exist = partidos.filter(p => p.grupo_id === gid);
     if (exist.length > 0) {
-      if (!confirm(`Ya hay ${exist.length} partidos. ¿Regenerar? Se borrarán los existentes.`)) return;
+      if (!await confirmar({ titulo: 'Regenerar partidos', boton: 'Regenerar', peligro: true }, `Ya hay ${exist.length} partidos. ¿Regenerar? Se borrarán los existentes.`)) return;
       await sb.from('partidos_competicion').delete().eq('grupo_id', gid);
       setPartidos(p => p.filter(m => m.grupo_id !== gid));
     }
@@ -15571,7 +15571,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   const calcularSuelto = async (m, decideTanda = (gL, gV) => !!faseAct?.penaltis && gL === gV) => {
     if (!m.jornada_fantasy) { flash('Asigna una jornada al partido antes de calcular'); return null; }
     if (m.penaltis_detalle?.manual
-        && !confirm('Este partido tiene la tanda de penaltis escrita a mano. Si sigue en empate, se sustituirá por la tanda calculada. ¿Continuar?')) return null;
+        && !await confirmar({ titulo: 'Sustituir tanda manual', boton: 'Continuar', peligro: true }, 'Este partido tiene la tanda de penaltis escrita a mano. Si sigue en empate, se sustituirá por la tanda calculada. ¿Continuar?')) return null;
     setBusy(true);
     const pids = [m.participante_local_id, m.participante_visitante_id];
     let ptsMap;
@@ -15630,7 +15630,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   // ── Penaltis: marcador a mano (p. ej. si a un jugador le faltan puntos) ──
   const penaltisManual = async m => {
     const actual = m.penaltis_local != null ? `${m.penaltis_local}-${m.penaltis_visitante}` : '';
-    const txt = window.prompt(`Marcador de la tanda (local-visitante), p. ej. 4-3.\n${nomMap[m.participante_local_id] || 'Local'} vs ${nomMap[m.participante_visitante_id] || 'Visitante'}`, actual);
+    const txt = await pedirTexto({ titulo: 'Penaltis a mano', boton: 'Guardar', texto: `Marcador de la tanda (local-visitante), p. ej. 4-3.\n${nomMap[m.participante_local_id] || 'Local'} vs ${nomMap[m.participante_visitante_id] || 'Visitante'}`, valor: actual });
     if (txt == null) return null;
     const mt = txt.trim().match(/^(\d{1,2})\s*[-–]\s*(\d{1,2})$/);
     if (!mt) { flash('Error: escribe el marcador como 4-3'); return null; }
@@ -15658,7 +15658,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
     const conJ = ms.filter(m => m.jornada_fantasy && m.participante_local_id && m.participante_visitante_id);
     if (!conJ.length) { flash('No hay partidos con jornada asignada'); return null; }
     const js = [...new Set(conJ.map(m => m.jornada_fantasy))].sort((a, b) => a - b);
-    if (!confirm(`Se calcularán ${conJ.length} partidos (${js.map(j => 'J' + j).join(', ')}) con los puntos actuales; los que ya tienen resultado se recalculan. Las jornadas sin puntos se saltan. ¿Continuar?`)) return null;
+    if (!await confirmar({ titulo: 'Calcular partidos', boton: 'Calcular' }, `Se calcularán ${conJ.length} partidos (${js.map(j => 'J' + j).join(', ')}) con los puntos actuales; los que ya tienen resultado se recalculan. Las jornadas sin puntos se saltan. ¿Continuar?`)) return null;
     setBusy(true);
     try {
       const fedCfg = { ...federacion, ...penCfgGuardada };
@@ -16303,7 +16303,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     const csR = cruces.filter(c => c.ronda === r);
     const psR = partidos.filter(m => m.ronda === r && m.cruce_id);
     if (nueva.formato !== ant.formato && conResultado(psR)
-        && !confirm(`Cambiar el formato rehace los partidos de ${ant.nombre} y borra sus resultados. ¿Continuar?`)) return;
+        && !await confirmar({ titulo: 'Cambiar formato', boton: 'Cambiar y rehacer', peligro: true }, `Cambiar el formato rehace los partidos de ${ant.nombre} y borra sus resultados. ¿Continuar?`)) return;
     setBusy(true);
     const rondasN = rondas.map((x, i) => i === r - 1 ? nueva : x);
     if (!(await guardarFase({ rondas: rondasN }))) { setBusy(false); return; }
@@ -16340,7 +16340,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     const r = rondas.length;
     const csR = cruces.filter(c => c.ronda === r);
     if (conResultado(partidos.filter(m => m.ronda === r && m.cruce_id))) { flash('Error: la ronda tiene partidos con resultado; bórralos antes'); return; }
-    if (!confirm(`¿Borrar ${rondas[r - 1].nombre}${csR.length ? ` y sus ${csR.length} cruces` : ''}?`)) return;
+    if (!await confirmar({ titulo: 'Borrar ronda', boton: 'Borrar ronda', peligro: true }, `¿Borrar ${rondas[r - 1].nombre}${csR.length ? ` y sus ${csR.length} cruces` : ''}?`)) return;
     if (csR.length) {
       const { error } = await sb.from('cruces_competicion').delete().in('id', csR.map(c => c.id));
       if (error) { flash('Error: ' + error.message); return; }
@@ -16360,7 +16360,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   // Cambia los equipos (o el exento) de un cruce y rehace sus partidos.
   const editarCruce = async (c, cambios) => {
     const ms = partidos.filter(m => m.cruce_id === c.id);
-    if (conResultado(ms) && !confirm('Este cruce ya tiene resultados: se borrarán sus partidos y se crearán de nuevo. ¿Continuar?')) return;
+    if (conResultado(ms) && !await confirmar({ titulo: 'Rehacer cruce', boton: 'Rehacer cruce', peligro: true }, 'Este cruce ya tiene resultados: se borrarán sus partidos y se crearán de nuevo. ¿Continuar?')) return;
     setBusy(true);
     const { data, error } = await sb.from('cruces_competicion').update({ ...cambios, ganador_manual: false }).eq('id', c.id).select().single();
     if (error) { flash('Error: ' + error.message); setBusy(false); return; }
@@ -16372,7 +16372,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   };
   const borrarCruce = async c => {
     if (conResultado(partidos.filter(m => m.cruce_id === c.id))) { flash('Error: el cruce tiene resultados'); return; }
-    if (!confirm(`¿Borrar el cruce ${c.posicion}?`)) return;
+    if (!await confirmar({ titulo: 'Borrar cruce', boton: 'Borrar cruce', peligro: true }, `¿Borrar el cruce ${c.posicion}?`)) return;
     const { error } = await sb.from('cruces_competicion').delete().eq('id', c.id);
     if (error) { flash('Error: ' + error.message); return; }
     setCruces(prev => prev.filter(x => x.id !== c.id));
@@ -16380,7 +16380,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
   };
   // "Pasa X" (pid) o quitar la decisión manual (null).
   const decidirManual = async (c, pid) => {
-    if (pid && !confirm(`¿Decidir el cruce a mano: pasa ${nom(pid)}?`)) return;
+    if (pid && !await confirmar({ titulo: 'Decidir cruce a mano', boton: 'Decidir' }, `¿Decidir el cruce a mano: pasa ${nom(pid)}?`)) return;
     setBusy(true);
     // Solo se marca como manual: actualizarCruce guarda el ganador (y lo
     // anuncia y lo coloca en la ronda siguiente). Al quitarlo, el ganador
@@ -17150,7 +17150,7 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
     const r = ultima;
     const ids = modo === 'previo' ? partidos.map(m => m.id) : partidos.filter(m => m.ronda === r).map(m => m.id);
     if (partidos.filter(m => ids.includes(m.id)).some(partidoJugado)) { flash('Error: hay partidos con resultado'); return; }
-    if (!confirm(modo === 'previo' ? '¿Borrar el calendario para volver a sortearlo?' : `¿Borrar la ronda ${r}?`)) return;
+    if (!await confirmar({ titulo: 'Borrar', boton: 'Borrar', peligro: true }, modo === 'previo' ? '¿Borrar el calendario para volver a sortearlo?' : `¿Borrar la ronda ${r}?`)) return;
     const { error } = await sb.from('partidos_competicion').delete().in('id', ids);
     if (error) { flash('Error: ' + error.message); return; }
     setPartidos(prev => prev.filter(m => !ids.includes(m.id)));
@@ -17417,7 +17417,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
   const añadirDelegado = async () => {
     if (!selDel) return;
     const { error } = await sb.from('quiniela_delegados').insert({ federacion_id: fedId, participante_id: selDel });
-    if (error) { alert('Error: ' + error.message); return; }
+    if (error) { avisar('Error: ' + error.message); return; }
     publicar(fedId, 'moderador', `${nombre(selDel)} ha sido nombrado delegado de quinielas.`, actorNombre);
     setSelDel('');
     cargarDelegados();
@@ -17430,7 +17430,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
 
   const ajustarPartido = async (m, cambio) => {
     if (cambio.tipo && nPron[m.id] &&
-        !window.confirm(`${nPron[m.id]} equipo(s) ya han pronosticado este partido. Al cambiar el tipo se borrarán sus pronósticos de este partido. ¿Continuar?`)) return;
+        !await confirmar({ titulo: 'Cambiar tipo de partido', boton: 'Cambiar y borrar pronósticos', peligro: true }, `${nPron[m.id]} equipo(s) ya han pronosticado este partido. Al cambiar el tipo se borrarán sus pronósticos de este partido. ¿Continuar?`)) return;
     const { error } = await sb.from('quiniela_partidos').update(cambio).eq('id', m.id);
     if (error) { flash(setMsgJ, errorQuiniela(error)); return; }
     cargarJornada();
@@ -17828,16 +17828,16 @@ function EntradaPalmaresAdmin({ e, f = e, comp, participantes, onEditar, onDesca
   const setF = onEditar;
   const sucio = entradaPalmaresSucia(f, e);
   const guardar = async () => {
-    if (!f.equipo?.trim()) { alert('El equipo necesita un nombre'); return; }
+    if (!f.equipo?.trim()) { avisar('El equipo necesita un nombre'); return; }
     const { error } = await sb.from('palmares').update(datosEntradaPalmares(f)).eq('id', e.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     onDescartar();
     onCambio();
   };
   const borrar = async () => {
-    if (!window.confirm(`¿Quitar a ${e.equipo} de ${comp.nombre}?`)) return;
+    if (!await confirmar({ titulo: 'Quitar equipo', boton: 'Quitar', peligro: true }, `¿Quitar a ${e.equipo} de ${comp.nombre}?`)) return;
     const { error } = await sb.from('palmares').delete().eq('id', e.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     onDescartar();
     onCambio();
   };
@@ -18186,7 +18186,7 @@ function ImportarPalmaresExcel({ federacion, participantes, nombresConocidos, te
     if (sinNombre.length) { setEstado('Error: falta el nombre de alguna competición.'); return; }
     if (repetidas.length) { setEstado(`Error: hay dos hojas con la misma competición (${repetidas[0].nombre}). Cambia el nombre de una o no la importes.`); return; }
     if (!aGuardar.length) { setEstado('Error: no hay ninguna temporada nueva que importar.'); return; }
-    if (!window.confirm(`¿Importar ${aGuardar.length} temporada${aGuardar.length === 1 ? '' : 's'} al palmarés (${aGuardar[0]} a ${aGuardar[aGuardar.length - 1]})?`)) return;
+    if (!await confirmar({ titulo: 'Importar palmarés', boton: 'Importar' }, `¿Importar ${aGuardar.length} temporada${aGuardar.length === 1 ? '' : 's'} al palmarés (${aGuardar[0]} a ${aGuardar[aGuardar.length - 1]})?`)) return;
     setBusy(true);
     const hechas = [];
     for (const t of aGuardar) {
@@ -18387,40 +18387,40 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   };
 
   const renombrarTemporada = async t => {
-    const nombre = window.prompt('Nuevo nombre de la temporada', t.nombre);
+    const nombre = await pedirTexto({ titulo: 'Renombrar temporada', valor: t.nombre, boton: 'Renombrar' });
     if (!nombre?.trim() || nombre.trim() === t.nombre) return;
     const { error } = await sb.from('palmares_temporadas').update({ nombre: nombre.trim() }).eq('id', t.id);
-    if (error) { alert(error.code === '23505' ? PALMARES_ERRORES.palmares_temporada_existe : errorPalmares(error)); return; }
+    if (error) { avisar(error.code === '23505' ? PALMARES_ERRORES.palmares_temporada_existe : errorPalmares(error)); return; }
     recargar();
   };
   const borrarTemporada = async t => {
-    if (!window.confirm(`¿Borrar la temporada ${t.nombre} del palmarés, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
+    if (!await confirmar({ titulo: 'Borrar temporada', boton: 'Borrar temporada', peligro: true }, `¿Borrar la temporada ${t.nombre} del palmarés, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
     const { error } = await sb.from('palmares_temporadas').delete().eq('id', t.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
   const borrarTodas = async () => {
     const n = datos.temporadas.length;
-    if (!n || !window.confirm(`¿Borrar las ${n} temporadas del palmarés de ${federacion.nombre}, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
+    if (!n || !await confirmar({ titulo: 'Borrar todas las temporadas', boton: 'Borrar todas', peligro: true }, `¿Borrar las ${n} temporadas del palmarés de ${federacion.nombre}, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
     const { error } = await sb.from('palmares_temporadas').delete().eq('federacion_id', federacion.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     setAbierta(null);
     recargar();
   };
   const borrarCompeticion = async c => {
-    if (!window.confirm(`¿Borrar ${c.nombre} de esta temporada?`)) return;
+    if (!await confirmar({ titulo: 'Borrar competición', boton: 'Borrar', peligro: true }, `¿Borrar ${c.nombre} de esta temporada?`)) return;
     const { error } = await sb.from('palmares_competiciones').delete().eq('id', c.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
   const cambiarPrincipalPalmares = async (c, val) => {
     const { error } = await sb.from('palmares_competiciones').update({ principal_id: val ? Number(val) : null }).eq('id', c.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
   const guardarCompExtra = async () => {
     const { temporada_id, ...c } = compExtra;
-    if (!c.nombre.trim()) { alert('Falta el nombre de la competición'); return; }
+    if (!c.nombre.trim()) { avisar('Falta el nombre de la competición'); return; }
     const d = compNuevaADatos(c, participantes, 0);
     const orden = Math.max(0, ...datos.competiciones.filter(x => x.temporada_id === temporada_id).map(x => x.orden)) + 1;
     const principal = d.principal ? datos.competiciones.find(x => x.temporada_id === temporada_id && x.tipo === 'torneo' && x.nombre === d.principal) : null;
@@ -18428,10 +18428,10 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
       temporada_id, federacion_id: fedId, tipo: d.tipo, nombre: d.nombre, orden, participantes: d.participantes,
       ...(principal ? { principal_id: principal.id } : {}),
     }).select('id').single();
-    if (error) { alert(error.code === '23505' ? 'Esa competición ya está en esta temporada.' : errorPalmares(error)); return; }
+    if (error) { avisar(error.code === '23505' ? 'Esa competición ya está en esta temporada.' : errorPalmares(error)); return; }
     if (d.entradas.length) {
       const { error: e2 } = await sb.from('palmares').insert(d.entradas.map(e => ({ ...e, competicion_id: nuevaC.id, federacion_id: fedId })));
-      if (e2) alert(errorPalmares(e2));
+      if (e2) avisar(errorPalmares(e2));
     }
     setCompExtra(null);
     recargar();
@@ -18440,7 +18440,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     const n = datos.entradas.filter(e => e.competicion_id === c.id).length;
     const { error } = await sb.from('palmares').insert({ competicion_id: c.id, federacion_id: fedId,
       puesto: c.tipo === 'torneo' ? 8 : n + 1, equipo: 'Nuevo equipo' });
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
   const quitarCambio = id => setCambios(x => { const n = { ...x }; delete n[id]; return n; });
@@ -18454,7 +18454,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   const guardarTemporada = async t => {
     const { entradas, tablas } = pendientesTemporada(t);
     const sinNombre = entradas.filter(e => !cambios[e.id].equipo?.trim());
-    if (sinNombre.length) { alert('Hay equipos sin nombre: ponles uno antes de guardar'); return; }
+    if (sinNombre.length) { avisar('Hay equipos sin nombre: ponles uno antes de guardar'); return; }
     setGuardandoTemp(t.id);
     const res = await Promise.all([
       ...entradas.map(e => sb.from('palmares').update(datosEntradaPalmares(cambios[e.id])).eq('id', e.id).then(({ error }) => ({ tipo: 'e', id: e.id, error }))),
@@ -18469,31 +18469,31 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     setMsgTemp(m => ({ ...m, [t.id]: msg }));
     setTimeout(() => setMsgTemp(m => { const n = { ...m }; delete n[t.id]; return n; }), 4000);
   };
-  const descartarTemporada = t => {
+  const descartarTemporada = async t => {
     const { entradas, tablas, n } = pendientesTemporada(t);
-    if (!n || !window.confirm(`¿Descartar los ${n} cambios sin guardar de ${t.nombre}?`)) return;
+    if (!n || !await confirmar({ titulo: 'Descartar cambios', boton: 'Descartar', peligro: true }, `¿Descartar los ${n} cambios sin guardar de ${t.nombre}?`)) return;
     setCambios(x => { const m = { ...x }; entradas.forEach(e => delete m[e.id]); return m; });
     setTablaTemp(x => { const m = { ...x }; tablas.forEach(c => delete m[c.id]); return m; });
   };
   const guardarTablaTemporada = async (c, tabla) => {
     const { error } = await sb.from('palmares_competiciones').update({ puntos: tabla }).eq('id', c.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     setTablaTemp(t => { const x = { ...t }; delete x[c.id]; return x; });
     recargar();
   };
   const guardarRecord = async () => {
     const r = recordNuevo;
-    if (!r.equipo.trim() || r.valor === '') { alert('Indica el valor y el equipo'); return; }
+    if (!r.equipo.trim() || r.valor === '') { avisar('Indica el valor y el equipo'); return; }
     const p = participantes.find(x => normPalmares(x.nombre) === normPalmares(r.equipo));
     const { error } = await sb.from('palmares_records').insert({ temporada_id: r.temporada_id, federacion_id: fedId, tipo: r.tipo,
       valor: Number(r.valor), participante_id: p?.id || null, equipo: r.equipo.trim(), detalle: r.detalle.trim() || null });
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     setRecordNuevo(null);
     recargar();
   };
   const borrarRecord = async r => {
     const { error } = await sb.from('palmares_records').delete().eq('id', r.id);
-    if (error) { alert(errorPalmares(error)); return; }
+    if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
   const guardarPuntos = async () => {
@@ -26109,7 +26109,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
   };
 
   const eliminarVueltaExtra = async (ve) => {
-    if (!confirm(`¿Eliminar vuelta ${ve.vuelta_num}? Se borrarán sus partidos y resultados.`)) return;
+    if (!await confirmar({ titulo: 'Eliminar vuelta', boton: 'Eliminar vuelta', peligro: true }, `¿Eliminar vuelta ${ve.vuelta_num}? Se borrarán sus partidos y resultados.`)) return;
     const jornadasBase = federacion?.h2h_jornadas_base ?? 0;
     const porVuelta    = Math.round(jornadasBase / 2);
     const jFin         = ve.jornada_inicio + porVuelta - 1;
@@ -26392,7 +26392,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
 
   // ── Generar automático ──────────────────────────────────────
   const generarCalendario = async () => {
-    if (!confirm('¿Generar nuevo calendario? Se eliminarán todos los partidos y resultados actuales.')) return;
+    if (!await confirmar({ titulo: 'Nuevo calendario', boton: 'Generar calendario', peligro: true }, '¿Generar nuevo calendario? Se eliminarán todos los partidos y resultados actuales.')) return;
     setGenerando(true); setMsg('');
     await insertarCalendario(grupos, false, numVueltasPorDiv);
     setGenerando(false);
@@ -26416,7 +26416,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
       if (slots.some(s => !s)) { setMsg('Faltan equipos por asignar en alguna división.'); return; }
       if (new Set(slots).size !== slots.length) { setMsg('Hay equipos repetidos en alguna división.'); return; }
     }
-    if (!confirm('¿Generar calendario con esta asignación? Se eliminarán los partidos actuales.')) return;
+    if (!await confirmar({ titulo: 'Nuevo calendario', boton: 'Generar calendario', peligro: true }, '¿Generar calendario con esta asignación? Se eliminarán los partidos actuales.')) return;
     setGenerando(true); setMsg('');
 
     // Construir grupos ordenados según asignación

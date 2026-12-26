@@ -18388,6 +18388,42 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     if (error) { avisar(errorPalmares(error)); return; }
     recargar();
   };
+  // ✏️ Editar una competición guardada: nombre, categoría y si es menor.
+  const [editComp, setEditComp] = useState(null);   // { id, nombre, tipo, menor: 'auto'|'si'|'no', todas }
+  const abrirEditComp = c => {
+    const iguales = datos.competiciones.filter(x => x.id !== c.id && clavePalmares(x) === clavePalmares(c)).length;
+    setEditComp({ id: c.id, nombre: c.nombre, tipo: c.tipo, menor: c.menor === true ? 'si' : c.menor === false ? 'no' : 'auto', todas: false, iguales });
+  };
+  const guardarEditComp = async () => {
+    const c = datos.competiciones.find(x => x.id === editComp.id);
+    const nombre = editComp.nombre.trim();
+    if (!c || !nombre) { avisar('Falta el nombre de la competición'); return; }
+    const ids = editComp.todas ? datos.competiciones.filter(x => clavePalmares(x) === clavePalmares(c)).map(x => x.id) : [c.id];
+    const cambio = { nombre, tipo: editComp.tipo, menor: editComp.menor === 'si' ? true : editComp.menor === 'no' ? false : null };
+    if (editComp.tipo !== 'torneo') cambio.principal_id = null;   // solo los torneos pueden ser consolación
+    let { error } = await sb.from('palmares_competiciones').update(cambio).in('id', ids);
+    let sinMenor = false;
+    if (error && /menor/.test(error.message || '')) {             // falta supabase_palmares_menor.sql
+      const { menor, ...resto } = cambio; sinMenor = menor !== null;
+      ({ error } = await sb.from('palmares_competiciones').update(resto).in('id', ids));
+    }
+    if (error) { avisar(errorPalmares(error)); return; }
+    // La tabla de puntos general va por nombre y categoría: si cambian, se lleva a la clave nueva.
+    const vieja = clavePalmares(c), nueva = clavePalmares({ tipo: editComp.tipo, nombre });
+    const pp = federacion?.palmares_puntos || {};
+    if (vieja !== nueva && pp[vieja] && !pp[nueva]) {
+      const quedan = datos.competiciones.some(x => !ids.includes(x.id) && clavePalmares(x) === vieja);
+      const nuevos = { ...pp, [nueva]: pp[vieja] };
+      if (!quedan) delete nuevos[vieja];
+      const { data, error: e2 } = await sb.from('federaciones').update({ palmares_puntos: nuevos }).eq('id', fedId).select().single();
+      if (e2) avisar('Guardado, pero no se pudo mover la tabla de puntos: ' + errorPalmares(e2));
+      else onFederacionUpdate(data);
+    }
+    setEditComp(null);
+    if (sinMenor) avisar('Nombre y categoría guardados. Para marcar si es torneo menor hay que ejecutar antes supabase_palmares_menor.sql en Supabase.', 'aviso');
+    else avisar(ids.length > 1 ? `Guardado en ${ids.length} temporadas` : 'Competición guardada', 'ok');
+    recargar();
+  };
   const cambiarPrincipalPalmares = async (c, val) => {
     const { error } = await sb.from('palmares_competiciones').update({ principal_id: val ? Number(val) : null }).eq('id', c.id);
     if (error) { avisar(errorPalmares(error)); return; }
@@ -18629,7 +18665,11 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                               </select>
                             );
                           })()}
+                          {esMenorPalmares(c) && <span title="Competición menor: su campeón sale en la vitrina como logro, no como título"
+                                                       style={{fontSize:'.7rem', fontWeight:600, padding:'.05rem .4rem', borderRadius:8, background:'var(--fondo-sub)', color:'var(--texto2)'}}>
+                            🎖️ menor{c.menor === true || c.menor === false ? '' : ' (auto)'}</span>}
                           <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
+                            <button onClick={() => editComp?.id === c.id ? setEditComp(null) : abrirEditComp(c)} className="btn-texto" style={{fontSize:'.78rem'}}>✏️ Editar</button>
                             <button onClick={() => { setCompAbiertas(a => new Set(a).add(c.id)); setTablaTemp(x => ({ ...x, [c.id]: tablaEd ? undefined : (c.puntos || { ...(federacion?.palmares_puntos?.[clavePalmares(c)] || {}) }) })); }}
                                     className="btn-texto" style={{fontSize:'.78rem'}}>
                               Puntos de esta temporada
@@ -18637,6 +18677,50 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                             <button onClick={() => borrarCompeticion(c)} className="btn-texto peligro" style={{fontSize:'.78rem'}}>Borrar</button>
                           </span>
                         </div>
+                        {editComp?.id === c.id && (() => {
+                          const tieneHijos = comps.some(x => x.principal_id === c.id);
+                          const auto = esMenorAutoPalmares({ ...c, tipo: editComp.tipo, nombre: editComp.nombre, principal_id: editComp.tipo === 'torneo' ? c.principal_id : null });
+                          return (
+                            <div style={{border:'1.5px solid var(--borde)', borderRadius:8, padding:'.6rem .75rem', margin:'.35rem 0 .6rem', background:'var(--fondo-sub)',
+                                         display:'flex', flexWrap:'wrap', gap:'.6rem .9rem', alignItems:'flex-end'}}>
+                              <label style={{display:'flex', flexDirection:'column', gap:'.2rem', fontSize:'.78rem', flex:'1 1 200px'}}>
+                                Nombre
+                                <input value={editComp.nombre} maxLength={80} onChange={e => setEditComp({ ...editComp, nombre: e.target.value })} style={inpPalmares} />
+                              </label>
+                              <label style={{display:'flex', flexDirection:'column', gap:'.2rem', fontSize:'.78rem'}}>
+                                Categoría
+                                <select value={editComp.tipo} disabled={tieneHijos} onChange={e => setEditComp({ ...editComp, tipo: e.target.value })} style={inpPalmares}
+                                        title={tieneHijos ? 'Tiene torneos de consolación: tiene que seguir siendo un torneo' : ''}>
+                                  {Object.entries(PALMARES_TIPOS).map(([k, l]) => <option key={k} value={k}>{PALMARES_ICONO[k]} {l}</option>)}
+                                </select>
+                              </label>
+                              <label style={{display:'flex', flexDirection:'column', gap:'.2rem', fontSize:'.78rem'}}>
+                                ¿Competición menor?
+                                <select value={editComp.menor} onChange={e => setEditComp({ ...editComp, menor: e.target.value })} style={inpPalmares}>
+                                  <option value="auto">Automático ({auto ? 'menor' : 'cuenta como título'})</option>
+                                  <option value="si">Sí: menor (logro, no título)</option>
+                                  <option value="no">No: cuenta como título</option>
+                                </select>
+                              </label>
+                              {editComp.iguales > 0 && (
+                                <label style={{display:'flex', alignItems:'center', gap:'.35rem', fontSize:'.78rem', flexBasis:'100%'}}>
+                                  <input type="checkbox" checked={editComp.todas} onChange={e => setEditComp({ ...editComp, todas: e.target.checked })} />
+                                  Aplicar también a {editComp.iguales === 1 ? 'la otra temporada' : `las otras ${editComp.iguales} temporadas`} con «{c.nombre}»
+                                </label>
+                              )}
+                              {editComp.tipo !== c.tipo && (
+                                <div style={{fontSize:'.75rem', color:'var(--texto2)', flexBasis:'100%'}}>
+                                  Al cambiar de categoría los puestos se leen de otra forma: en los torneos el puesto es la ronda alcanzada
+                                  (Campeón, Subcampeón, Semifinales…) y en las ligas, la posición. Revisa los puestos después.
+                                </div>
+                              )}
+                              <div style={{display:'flex', gap:'.5rem', marginLeft:'auto'}}>
+                                <button className="btn btn-sec btn-sm" onClick={() => setEditComp(null)}>Cancelar</button>
+                                <button className="btn btn-pri btn-sm" onClick={guardarEditComp}>Guardar</button>
+                              </div>
+                            </div>
+                          );
+                        })()}
                         {compAbiertas.has(c.id) && <>
                         {tablaEd && (
                           <div style={{background:'var(--fondo-sub)', borderRadius:8, padding:'.5rem', marginBottom:'.4rem'}}>
@@ -21301,7 +21385,9 @@ const esDivisionInferiorPalmares = c => {
 };
 // Competición "menor": su campeón sale en la vitrina como logro, pero no cuenta
 // como título (ni sus 2.º/3.º en los podios de la vitrina).
-const esMenorPalmares = c => esConsolacionPalmares(c) || esDivisionInferiorPalmares(c);
+const esMenorAutoPalmares = c => esConsolacionPalmares(c) || esDivisionInferiorPalmares(c);
+// menor (supabase_palmares_menor.sql): true/false lo fija el admin; null = automático.
+const esMenorPalmares = c => c?.menor === true || c?.menor === false ? c.menor : esMenorAutoPalmares(c);
 // Competiciones de una temporada en orden, cada consolación justo detrás de su principal.
 function ordenarCompsPalmares(comps) {
   const ord = [...comps].sort((a, b) => a.orden - b.orden || a.id - b.id);
@@ -21362,7 +21448,9 @@ function cargarPalmares(fedId, forzar = false) {
   if (!forzar && c && Date.now() - c.t < PALMARES_CACHE_MS) return c.promesa;
   const promesa = Promise.all([
     sb.from('palmares_temporadas').select('id, nombre, origen').eq('federacion_id', fedId),
-    sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id').eq('federacion_id', fedId)
+    sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id, menor').eq('federacion_id', fedId)
+      .then(r => r.error && /menor/.test(r.error.message || '')          // sin supabase_palmares_menor.sql
+        ? sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id').eq('federacion_id', fedId) : r)
       .then(r => r.error && /principal_id/.test(r.error.message || '')   // sin supabase_palmares_consolacion.sql
         ? sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos').eq('federacion_id', fedId) : r),
     obtenerTodasLasFilas(() => sb.from('palmares')

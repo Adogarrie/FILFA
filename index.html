@@ -288,6 +288,12 @@
 
     /* Estados */
     .loading { text-align: center; padding: 2.5rem; color: var(--texto2); font-size: .9rem; }
+    /* Esqueletos de carga */
+    :root { --esq1: rgba(150,172,206,.28); --esq2: rgba(150,172,206,.52); }
+    html[data-tema=oscuro] { --esq1: rgba(120,150,200,.10); --esq2: rgba(120,150,200,.24); }
+    .esq { display: block; border-radius: 6px; background: linear-gradient(90deg, var(--esq1) 25%, var(--esq2) 37%, var(--esq1) 63%);
+           background-size: 400% 100%; animation: esq-brillo 1.4s ease infinite; }
+    @keyframes esq-brillo { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
     .empty   { text-align: center; padding: 2rem; color: var(--texto2); font-size: .9rem; }
     .aviso   { background: #fff3cd; color: #856404; padding: .6rem 1.5rem;
                font-size: .85rem; text-align: center; border-bottom: 1px solid #ffc107; }
@@ -879,8 +885,29 @@ function Medalla({ pos }) {
   return <span style={{color:'var(--texto2)'}}>{pos}</span>;
 }
 
-function Spinner() {
-  return <div className="loading">Cargando...</div>;
+// Mientras carga: siluetas grises con un brillo que pasa (en vez de "Cargando…").
+// tipo 'lista' (dentro de una tarjeta) | 'pagina' (tarjeta completa con título).
+const ANCHOS_ESQ = [78, 62, 86, 55, 72, 66];
+function Spinner({ tipo = 'lista', filas = 5 }) {
+  const cuerpo = (
+    <div role="status" aria-label="Cargando…" aria-busy="true"
+         style={{display:'flex', flexDirection:'column', gap:'.85rem', padding:'.5rem 0'}}>
+      {Array.from({ length: filas }, (_, i) => (
+        <div key={i} style={{display:'flex', gap:'.65rem', alignItems:'center'}}>
+          <span className="esq" style={{width:26, height:26, borderRadius:'50%', flex:'none'}} />
+          <span className="esq" style={{height:12, flex:1, maxWidth:`${ANCHOS_ESQ[i % ANCHOS_ESQ.length]}%`}} />
+          <span className="esq" style={{height:12, width:38, flex:'none', marginLeft:'auto'}} />
+        </div>
+      ))}
+    </div>
+  );
+  if (tipo !== 'pagina') return cuerpo;
+  return (
+    <div className="card">
+      <span className="esq" style={{height:16, width:'42%', marginBottom:'1rem'}} />
+      {cuerpo}
+    </div>
+  );
 }
 
 // ── PLANTILLA ──────────────────────────────────────────────────
@@ -1249,7 +1276,7 @@ ${seccionesHtml}
     cargar();
   };
 
-  if (jugadores === null) return <Spinner />;
+  if (jugadores === null) return <Spinner tipo="pagina" />;
 
   // Admin actuando sobre equipo ajeno → poderes de admin; sobre su propio equipo → presidente
   const isActingAsAdmin = isAdmin && participanteId !== miParticipanteId;
@@ -2448,7 +2475,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     setModalSorteo(false);
   };
 
-  if (jugadores === null) return <Spinner />;
+  if (jugadores === null) return <Spinner tipo="pagina" />;
 
   // Admin viendo equipo ajeno → poderes de admin; su propio equipo → actúa como presidente
   const isActingAsAdmin = isAdmin && participanteId !== miParticipanteId;
@@ -4787,7 +4814,7 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
               </div>
               {msgPred && <p style={{fontSize:'.82rem', fontWeight:600, color: msgPred.startsWith('Error') ? '#dc3545' : 'var(--verde)'}}>{msgPred}</p>}
               {pred === undefined ? (
-                <div className="empty">Cargando…</div>
+                <Spinner filas={3} />
               ) : pred.error ? (
                 <div className="empty">No se pudo cargar la predicción.</div>
               ) : !p ? (
@@ -8712,7 +8739,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
     publicar(federacionId, 'alineacion', `${participanteNombre || 'Un equipo'} ha modificado su alineación (J${jornada})`);
   };
 
-  if (plantilla === null) return <Spinner />;
+  if (plantilla === null) return <Spinner tipo="pagina" />;
 
   const incompleta = nT > 0 && nT !== 11;
 
@@ -9358,7 +9385,7 @@ function AdminFichajesPendientes({ participantes, federacion, actorNombre }) {
     cargar();
   };
 
-  if (pendientes === null) return <Spinner />;
+  if (pendientes === null) return <Spinner tipo="pagina" />;
 
   return (
     <div className="card">
@@ -9558,7 +9585,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
     cargarHistorial();
   };
 
-  if (pujas === null) return <Spinner />;
+  if (pujas === null) return <Spinner tipo="pagina" />;
 
   return (
     <div className="card">
@@ -12648,7 +12675,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
         </div>
       )}
 
-      {cargando && <div className="card"><div className="empty">Cargando…</div></div>}
+      {cargando && <Spinner tipo="pagina" />}
 
       {!cargando && !hayDatos && (
         <div className="card">
@@ -18452,7 +18479,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     flash(setMsgPuntos, 'Puntos guardados: la clasificación histórica ya los usa');
   };
 
-  if (datos === undefined) return <Spinner />;
+  if (datos === undefined) return <Spinner tipo="pagina" />;
   if (datos.error) return <div className="card"><div className="empty">{errorPalmares(datos.error)}</div></div>;
 
   // Competiciones a las que se pueden asignar puntos: las del palmarés y las de la temporada actual.
@@ -19569,7 +19596,7 @@ function GeneralGrupoTorneo({ torneos, nombre }) {
 
   const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
   const f1 = v => v == null ? '—' : fmtNumPalmares(Math.round(v * 10) / 10);
-  if (!datos) return <div className="loading">Cargando...</div>;
+  if (!datos) return <div className="card"><Spinner /></div>;
   if (datos.error) return <div className="card"><div className="empty">Error al cargar: {datos.error}</div></div>;
   return (
     <div className="card">
@@ -19902,7 +19929,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
         )}
       </div>
       {vistaGeneral ? <GeneralGrupoTorneo torneos={grupoAct} nombre={pid => nomMap[pid]?.nombre || '?'} />
-        : cargando ? <div className="loading">Cargando...</div>
+        : cargando ? <div className="card"><Spinner /></div>
         : vistaT === 'stats' ? <EstadisticasTorneo fases={fases} partidos={partidos} grupos={grupos} nombre={pid => nomMap[pid]?.nombre || '?'} />
         : vistaT === 'pred' ? <PrediccionTorneo federacion={federacion} compId={compSel} fases={fases} grupos={grupos} gMiembros={gMiembros}
                                                 partidos={partidos} cruces={cruces} participantes={participantes} isAdmin={isAdmin}
@@ -21831,7 +21858,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
                           [datos, federacion?.palmares_puntos, participantes]);
 
-  if (datos === undefined) return <Spinner />;
+  if (datos === undefined) return <Spinner tipo="pagina" />;
   if (datos.error) return <div className="card"><div className="empty">{errorPalmares(datos.error)}</div></div>;
   if (!datos.temporadas.length) return (
     <div className="card">
@@ -22812,7 +22839,7 @@ function App() {
     localStorage.removeItem('filfa_part_id');
   };
 
-  if (sb && !sesionLista) return <Spinner />;
+  if (sb && !sesionLista) return <main><Spinner tipo="pagina" /><Spinner tipo="pagina" filas={3} /></main>;
   if (!session) return <Login onLogin={handleLogin} />;
 
   // Sin federación activa → selector o onboarding
@@ -24586,7 +24613,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
               </div>
               {msgPredH2H && <p style={{fontSize:'.82rem', fontWeight:600, color: msgPredH2H.startsWith('Error') ? '#dc3545' : 'var(--verde)'}}>{msgPredH2H}</p>}
               {predH2H === undefined ? (
-                <div className="empty">Cargando…</div>
+                <Spinner filas={3} />
               ) : predH2H.error ? (
                 <div className="empty">No se pudo cargar la predicción.</div>
               ) : !p ? (

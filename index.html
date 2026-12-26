@@ -63,6 +63,11 @@
     .nav-cuenta { display: flex; align-items: center; }
     .btn-cuenta, .btn-fed-movil { display: none; }
     .subtabs-vista { display: flex; gap: .5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+    }
+    input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #4c8dff; outline-offset: 1px; }
+    [data-clic]:focus-visible { outline: 2px solid #4c8dff; outline-offset: -2px; }
     .avisos-flotantes { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.25rem; z-index: 1900;
                         width: min(440px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: .4rem; pointer-events: none; }
     .nav-selector { display: flex; align-items: center; gap: .5rem;
@@ -290,6 +295,13 @@
       .nav-vistas .nv-ico { font-size: 1.2rem; margin: 0; line-height: 1; }
       .nav-vistas .nv-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
       body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+      /* Tamaño táctil: los botones principales ~42px, los pequeños ~36px, los mínimos ~30px */
+      .btn, .tab, .btn-ok, .btn-cancel, .btn-full { min-height: 42px; }
+      .btn-sm, .chip, .btn-fichar { min-height: 36px; }
+      .btn-xs, .chip-xs { min-height: 30px; }
+      .btn-texto { min-height: 32px; }
+      /* 16px en los campos: iOS no amplía la página al escribir */
+      input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; }
       .avisos-flotantes { bottom: calc(72px + env(safe-area-inset-bottom)); }
       table { font-size: .8rem; }
       th, td { padding: .45rem .5rem; }
@@ -572,6 +584,17 @@ function Dialogos() {
 // los componentes padre). Si el componente no está en esa vista (o no hay App), usa un
 // estado local. setSubruta(arr, reemplazar) navega (reemplazar = sin entrada en el historial).
 const RutaCtx = React.createContext(null);
+// Filas y tarjetas que se pulsan: con el teclado, Enter o espacio hacen lo mismo que un clic.
+const teclaClic = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); e.currentTarget.click(); } };
+// Esc cierra la ventana de encima (las .overlay se cierran al pulsar fuera: se simula ese clic).
+if (typeof window !== 'undefined' && !window.__escOverlay) {
+  window.__escOverlay = true;
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.querySelector('[role=dialog][aria-modal=true]:not(.modal)')) return;
+    const ov = [...document.querySelectorAll('.overlay')].pop();
+    if (ov) { e.preventDefault(); ov.click(); }
+  });
+}
 function useRuta(vistaDe, prefijo = []) {
   const ctx = React.useContext(RutaCtx);
   const [local, setLocal] = useState([]);
@@ -1196,9 +1219,9 @@ ${seccionesHtml}
   return (
     <div>
       <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${subtabPlantilla==='plantilla'?'active':''}`}
+        <button className={`tab ${subtabPlantilla==='plantilla'?'active':''}`} aria-pressed={subtabPlantilla==='plantilla'}
                 onClick={() => setSubtabPlantilla('plantilla')}>Plantilla</button>
-        <button className={`tab ${subtabPlantilla==='cesiones'?'active':''}`}
+        <button className={`tab ${subtabPlantilla==='cesiones'?'active':''}`} aria-pressed={subtabPlantilla==='cesiones'}
                 onClick={() => setSubtabPlantilla('cesiones')}>Cesiones</button>
       </div>
       {subtabPlantilla === 'cesiones' && (
@@ -1346,7 +1369,7 @@ ${seccionesHtml}
 
         {modalVenta && (
           <div className="overlay" onClick={() => setModalVenta(null)}>
-            <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
               <h3>Vender al mercado</h3>
               <p>
                 Vendes a <strong>{nombreJugador(modalVenta.nombre, modalVenta.posicion, modalVenta.equipo)}</strong>
@@ -1385,7 +1408,7 @@ ${seccionesHtml}
 
         {modalVentaTodo && (
           <div className="overlay" onClick={() => !vendiendoTodo && setModalVentaTodo(false)}>
-            <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
               <h3>Vender toda la plantilla</h3>
               <p>
                 {(() => {
@@ -1416,7 +1439,7 @@ ${seccionesHtml}
 
         {modalSustituto && (
           <div className="overlay" onClick={() => setModalSustituto(null)}>
-            <div className="modal" style={{maxWidth:520, width:'100%'}} onClick={e => e.stopPropagation()}>
+            <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:520, width:'100%'}} onClick={e => e.stopPropagation()}>
               <h3>Fichar sustituto</h3>
               <p style={{marginBottom:'.5rem', fontSize:'.9rem'}}>
                 Sustituto para{' '}
@@ -1496,7 +1519,7 @@ ${seccionesHtml}
         )}
         {editModal && (
           <div className="overlay" onClick={() => setEditModal(false)}>
-            <div className="modal" style={{maxWidth:440, width:'100%'}} onClick={e => e.stopPropagation()}>
+            <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:440, width:'100%'}} onClick={e => e.stopPropagation()}>
               <h3 style={{marginBottom:'1rem'}}>Editar perfil del equipo</h3>
               <div className="campo">
                 <label>Nombre del club</label>
@@ -2427,15 +2450,15 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     <div>
       {/* ── Subtabs: Jugadores / Ofertas / Fichados ── */}
       <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${subtabMercado==='jugadores'?'active':''}`}
+        <button className={`tab ${subtabMercado==='jugadores'?'active':''}`} aria-pressed={subtabMercado==='jugadores'}
                 onClick={() => setSubtabMercado('jugadores')}>Jugadores Libres</button>
         {misFichajes.length > 0 && (
-          <button className={`tab ${subtabMercado==='pendientes'?'active':''}`}
+          <button className={`tab ${subtabMercado==='pendientes'?'active':''}`} aria-pressed={subtabMercado==='pendientes'}
                   onClick={() => setSubtabMercado('pendientes')}>
             Liberar jugadores ({misFichajes.length})
           </button>
         )}
-        <button className={`tab ${subtabMercado==='ofertas'?'active':''}`}
+        <button className={`tab ${subtabMercado==='ofertas'?'active':''}`} aria-pressed={subtabMercado==='ofertas'}
                 onClick={() => setSubtabMercado('ofertas')}
                 style={{position:'relative'}}>
           Ofertas
@@ -2450,7 +2473,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
             </span>
           )}
         </button>
-        <button className={`tab ${subtabMercado==='escogidos'?'active':''}`}
+        <button className={`tab ${subtabMercado==='escogidos'?'active':''}`} aria-pressed={subtabMercado==='escogidos'}
                 onClick={() => setSubtabMercado('escogidos')}>Jugadores Fichados</button>
       </div>
 
@@ -2690,7 +2713,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                               Editar
                             </button>
                             <button onClick={() => cancelarPuja(j.id)}
-                                    className="btn btn-peligro btn-sm">
+                                    className="btn btn-peligro btn-sm" aria-label="Quitar">
                               ✕
                             </button>
                           </>
@@ -2712,7 +2735,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                             {fmt(miPuja.cantidad)}
                           </span>
                           <button onClick={() => cancelarPuja(j.id)}
-                                  className="btn btn-peligro btn-sm">
+                                  className="btn btn-peligro btn-sm" aria-label="Quitar">
                             ✕
                           </button>
                         </span>
@@ -2734,7 +2757,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                           Editar
                         </button>
                         <button onClick={() => cancelarPuja(j.id)}
-                                className="btn btn-peligro btn-sm">
+                                className="btn btn-peligro btn-sm" aria-label="Quitar">
                           ✕
                         </button>
                       </span>
@@ -2763,7 +2786,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       {/* Modal puja (usuarios) */}
       {modalPuja && (
         <div className="overlay" onClick={() => setModalPuja(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Realizar puja</h3>
             <p style={{marginBottom:'.8rem'}}>
               {modalPuja.posicion === 'POR'
@@ -2796,7 +2819,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       {/* Modal fichar directo (admin o sustitución por lesión) */}
       {modal && (
         <div className="overlay" onClick={() => setModal(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>{!federacion?.ventas_habilitadas && sustLesion > 0 ? 'Fichar sustituto' : 'Fichar directamente'}</h3>
             <p>
               {modal.posicion === 'POR'
@@ -2821,7 +2844,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       {/* Modal confirmar sorteo aleatorio */}
       {modalSorteo && (
         <div className="overlay" onClick={() => !sorteando && setModalSorteo(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Sorteo aleatorio</h3>
             <p>
               Se ficharán hasta <strong>{huecosRestantes}</strong> jugador(es) libres al azar,
@@ -2843,7 +2866,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
       {/* Resultado del sorteo */}
       {resultadoSorteo && (
         <div className="overlay" onClick={() => setResultadoSorteo(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Sorteo completado</h3>
             <p>
               Has fichado a {resultadoSorteo.jugadores.length} jugador(es) por un total de{' '}
@@ -2903,7 +2926,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
                   <>
                     <div style={{display:'flex', gap:'.5rem', marginBottom:'.75rem', flexWrap:'wrap', alignItems:'center'}}>
                       <button onClick={copiarListado}
-                              className={`chip${escCopiadoMsg ? ' on' : ''}`} style={{marginLeft:'auto', flexShrink:0}}>
+                              className={`chip${escCopiadoMsg ? ' on' : ''}`} aria-pressed={!!(escCopiadoMsg)} style={{marginLeft:'auto', flexShrink:0}}>
                         {escCopiadoMsg ? 'Copiado ✓' : '📋 Copiar listado'}
                       </button>
                     </div>
@@ -3547,7 +3570,7 @@ function TablaPrediccion({ equipos, simulaciones, nombreDe, miParticipanteId, zo
             const maxEq = Math.max(1, ...e.conteo);
             return (
               <React.Fragment key={e.id}>
-                <tr onClick={() => setAbierto(estaAbierto ? null : e.id)}
+                <tr tabIndex={0} data-clic onKeyDown={teclaClic} onClick={() => setAbierto(estaAbierto ? null : e.id)}
                     style={{cursor:'pointer', background: propio ? 'rgba(63,128,41,.10)' : undefined}}>
                   <td style={{fontWeight: propio ? 800 : 600}}>
                     <span style={{color:'var(--texto2)', fontSize:'.7rem', marginRight:4}}>{estaAbierto ? '▾' : '▸'}</span>
@@ -4351,14 +4374,14 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
   return (
     <div>
       <div className="tabs">
-        <button className={`tab ${vista==='jornada'?'active':''}`}      onClick={() => setVista('jornada')}>Clasificación por jornada</button>
-        <button className={`tab ${vista==='acumulado'?'active':''}`}    onClick={() => setVista('acumulado')}>Clasificación Fantástica</button>
+        <button className={`tab ${vista==='jornada'?'active':''}`} aria-pressed={vista==='jornada'}      onClick={() => setVista('jornada')}>Clasificación por jornada</button>
+        <button className={`tab ${vista==='acumulado'?'active':''}`} aria-pressed={vista==='acumulado'}    onClick={() => setVista('acumulado')}>Clasificación Fantástica</button>
         {/* Como en la Liga FILFA, solo aparece cuando ya hay 5 jornadas con puntos. */}
         {jornadasConDatos.length >= 5 && (
-          <button className={`tab ${vista==='ultimos5'?'active':''}`}   onClick={() => setVista('ultimos5')}>Últimas 5</button>
+          <button className={`tab ${vista==='ultimos5'?'active':''}`} aria-pressed={vista==='ultimos5'}   onClick={() => setVista('ultimos5')}>Últimas 5</button>
         )}
-        <button className={`tab ${vista==='estadisticas'?'active':''}`} onClick={() => setVista('estadisticas')}>Estadísticas</button>
-        <button className={`tab ${vista==='prediccion'?'active':''}`}   onClick={() => setVista('prediccion')}>🔮 Predicción</button>
+        <button className={`tab ${vista==='estadisticas'?'active':''}`} aria-pressed={vista==='estadisticas'} onClick={() => setVista('estadisticas')}>Estadísticas</button>
+        <button className={`tab ${vista==='prediccion'?'active':''}`} aria-pressed={vista==='prediccion'}   onClick={() => setVista('prediccion')}>🔮 Predicción</button>
         {isAdmin && <button onClick={() => {
           const sheetClasif = [
             ['Pos', 'Equipo', 'Total pts', 'Jornadas', 'Media'],
@@ -4426,7 +4449,7 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
               <tbody>
                 {filasJornada.map((e, i) => (
                   <React.Fragment key={e.id}>
-                    <tr onClick={() => abrirEquipo(e.id)}
+                    <tr tabIndex={0} data-clic onKeyDown={teclaClic} onClick={() => abrirEquipo(e.id)}
                         style={{cursor:'pointer',
                                 ...(abierto===e.id
                                   ? {background:'var(--fondo-med)', borderBottom:'none'}
@@ -4539,12 +4562,12 @@ function CalendarioFantasy({ participantes, federacion, isAdmin, miParticipanteI
             <div className="card" style={{paddingBottom:'.6rem'}}>
               <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap', alignItems:'center'}}>
                 <button onClick={() => setJornadaAcum(null)}
-                        className={`chip chip-xs${jornadaAcum===null ? ' on' : ''}`}>
+                        className={`chip chip-xs${jornadaAcum===null ? ' on' : ''}`} aria-pressed={!!(jornadaAcum===null)}>
                   Total
                 </button>
                 {jornadasConDatos.map(j => (
                   <button key={j} onClick={() => setJornadaAcum(j)}
-                          className={`chip chip-xs${jornadaAcum===j ? ' on' : ''}`}>
+                          className={`chip chip-xs${jornadaAcum===j ? ' on' : ''}`} aria-pressed={!!(jornadaAcum===j)}>
                     J{j}
                   </button>
                 ))}
@@ -5527,7 +5550,7 @@ function AdminPlataforma({ actorNombre }) {
             {equiposConJug.map(eq => {
               const r = resumenEq(eq);
               return (
-                <button key={eq} className={`tab ${verEq === eq ? 'active' : ''}`} onClick={() => setEquipoVer(eq)}>
+                <button key={eq} className={`tab ${verEq === eq ? 'active' : ''}`} aria-pressed={verEq === eq} onClick={() => setEquipoVer(eq)}>
                   {eq} {r.sin ? <span style={{color:'#dc3545'}}>·{r.sin}</span> : r.pendientes ? '💡' : '✓'}
                 </button>
               );
@@ -6141,7 +6164,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
         <div style={{display:'flex', gap:'.28rem', flexWrap:'wrap'}}>
           {Array.from({length:38}, (_, i) => i+1).map(j => (
             <button key={j} onClick={() => { setJornada(j); setMsg(''); }}
-                    className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
+                    className={`chip chip-xs${jornada===j ? ' on' : ''}`} aria-pressed={!!(jornada===j)}>
               {j}
             </button>
           ))}
@@ -6297,7 +6320,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
           : <>
               <div className="tabs" style={{flexWrap:'wrap', marginBottom:'.5rem'}}>
                 {equiposReales.map(eq => (
-                  <button key={eq} className={`tab ${equipoActual===eq?'active':''}`}
+                  <button key={eq} className={`tab ${equipoActual===eq?'active':''}`} aria-pressed={equipoActual===eq}
                           onClick={() => setEquipoSel(eq)}>
                     <Escudo equipo={eq} size={ESCUDO_SIZE} />{' '}{eq}
                   </button>
@@ -6312,7 +6335,7 @@ function AdminPtsJugadores({ participantes, federacion, actorNombre, isModerador
                         <Escudo equipo={equipoActual} size={ESCUDO_SIZE} />{equipoActual}
                         <button onClick={() => toggleAplazadoEquipo(equipoActual)}
                                 title={equipoAplazado ? 'Quitar aplazado' : 'Marcar equipo como aplazado'}
-                                className={`chip${equipoAplazado ? ' on' : ''}`} style={{marginLeft:'auto', opacity: equipoAplazado ? 1 : 0.5}}>
+                                className={`chip${equipoAplazado ? ' on' : ''}`} aria-pressed={!!(equipoAplazado)} style={{marginLeft:'auto', opacity: equipoAplazado ? 1 : 0.5}}>
                           ⏸ {equipoAplazado ? 'Aplazado' : 'Aplazar'}
                         </button>
                       </h2>
@@ -6625,7 +6648,7 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
         <div className="tabs" style={{marginBottom: 0}}>
           {participantes.map(p => (
             <button key={p.id}
-              className={`tab ${equipoId === p.id ? 'active' : ''}`}
+              className={`tab ${equipoId === p.id ? 'active' : ''}`} aria-pressed={equipoId === p.id}
               onClick={() => setEquipoId(p.id)}>
               <span style={{display:'inline-flex', alignItems:'center', gap:'.3rem'}}>
                 {p.nombre}{p.id === miParticipanteId ? ' (tú)' : ''}
@@ -6733,7 +6756,7 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
 
       {editModal && (
         <div className="overlay" onClick={() => setEditModal(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Editar perfil del equipo</h3>
             {['nombre','estadio','entrenador'].map(campo => (
               <div key={campo} className="campo">
@@ -6754,7 +6777,7 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
       {/* ── Modal oferta ── */}
       {modalOferta && (
         <div className="overlay" onClick={() => setModalOferta(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Hacer oferta</h3>
             <p style={{fontSize:'.9rem', color:'var(--texto2)', marginBottom:'1rem'}}>
               {modalOferta.posicion === 'POR' ? `Portería ${modalOferta.equipo}` : modalOferta.nombre}
@@ -7134,9 +7157,9 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
         <div style={{display:'flex', gap:'.4rem', justifyContent:'flex-end',
                      marginBottom:'.65rem', flexWrap:'wrap'}}>
           <button style={btnSm()} onClick={() => mover(i, -1)}
-                  disabled={i === 0} title="Subir">↑</button>
+                  disabled={i === 0} title="Subir" aria-label="Subir">↑</button>
           <button style={btnSm()} onClick={() => mover(i, 1)}
-                  disabled={i === (bloques.length - 1)} title="Bajar">↓</button>
+                  disabled={i === (bloques.length - 1)} title="Bajar" aria-label="Bajar">↓</button>
           <button style={btnSm({color:'#0d6efd', borderColor:'#0d6efd'})}
                   onClick={() => setFormModal({...b})}>Editar</button>
           <button style={btnSm({color:'#dc3545', borderColor:'#dc3545'})}
@@ -7199,7 +7222,7 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
         <div style={{display:'flex', gap:'.5rem', flexWrap:'wrap',
                      marginBottom:'1rem', alignItems:'center'}}>
           <button onClick={() => setEditando(e => !e)}
-                  className={`chip${editando ? ' on' : ''}`}>
+                  className={`chip${editando ? ' on' : ''}`} aria-pressed={!!(editando)}>
             {editando ? '✓ Modo edición' : '✏ Editar contenido'}
           </button>
           {editando && ['texto','enlace','imagen'].map(t => (
@@ -7225,7 +7248,7 @@ function FederacionInfo({ federacionId, isAdmin, isModerador }) {
 
       {formModal && (
         <div className="overlay" onClick={() => !guardando && setFormModal(null)}>
-          <div className="modal" style={{maxWidth:460, width:'92%'}}
+          <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:460, width:'92%'}}
                onClick={e => e.stopPropagation()}>
             <h3 style={{marginBottom:'1rem'}}>
               {formModal.id ? 'Editar bloque' : TIPO_LABEL[formModal.tipo]}
@@ -7512,11 +7535,11 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
   return (
     <div>
       <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${tab==='anuncios'?'active':''}`}
+        <button className={`tab ${tab==='anuncios'?'active':''}`} aria-pressed={tab==='anuncios'}
                 onClick={() => setTab('anuncios')}>Anuncios</button>
-        <button className={`tab ${tab==='info'?'active':''}`}
+        <button className={`tab ${tab==='info'?'active':''}`} aria-pressed={tab==='info'}
                 onClick={() => setTab('info')}>Información</button>
-        {ayuda && <button className={`tab ${tab==='ayuda'?'active':''}`}
+        {ayuda && <button className={`tab ${tab==='ayuda'?'active':''}`} aria-pressed={tab==='ayuda'}
                 onClick={() => setTab('ayuda')}>❔ Ayuda</button>}
       </div>
 
@@ -7533,12 +7556,12 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
           <h2 style={{margin:'0 0 .65rem'}}>Publicar mensaje</h2>
           <div style={{display:'flex', gap:'.5rem', marginBottom:'.65rem'}}>
             <button onClick={() => setTipoMsg('federacion')}
-                    className={`chip${tipoMsg === 'federacion' ? ' on' : ''}`}>
+                    className={`chip${tipoMsg === 'federacion' ? ' on' : ''}`} aria-pressed={!!(tipoMsg === 'federacion')}>
               📣 Como federación
             </button>
             {miNombre && (
               <button onClick={() => setTipoMsg('club')}
-                      className={`chip${tipoMsg === 'club' ? ' on' : ''}`}>
+                      className={`chip${tipoMsg === 'club' ? ' on' : ''}`} aria-pressed={!!(tipoMsg === 'club')}>
                 🏟️ Como {miNombre}
               </button>
             )}
@@ -7668,7 +7691,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                                   title="Eliminar mensaje"
                                   className="btn-texto" style={{color:'#aaa', fontSize:'.8rem'}}
                                   onMouseEnter={e => e.currentTarget.style.color='#dc3545'}
-                                  onMouseLeave={e => e.currentTarget.style.color='#aaa'}>
+                                  onMouseLeave={e => e.currentTarget.style.color='#aaa'} aria-label="Eliminar mensaje">
                             ✕
                           </button>
                         )}
@@ -7682,7 +7705,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                         const mia = misReacciones.some(r => r.participante_id === miParticipanteId && r.emoji === emoji);
                         return (
                           <button key={emoji} onClick={() => toggleReaccion(a.id, emoji)} disabled={!miParticipanteId}
-                                  className={`chip${mia ? ' on' : ''}`}>
+                                  className={`chip${mia ? ' on' : ''}`} aria-pressed={!!(mia)}>
                             {emoji}{cnt > 0 ? ' ' + cnt : ''}
                           </button>
                         );
@@ -7709,7 +7732,7 @@ function Tablon({ federacionId, isAdmin, isModerador, miNombre, miParticipanteId
                                   <button onClick={() => borrarRespuesta(a.id, c.id)} title="Eliminar comentario"
                                           className="btn-texto" style={{flexShrink:0, color:'#aaa', fontSize:'.75rem'}}
                                           onMouseEnter={e => e.currentTarget.style.color='#dc3545'}
-                                          onMouseLeave={e => e.currentTarget.style.color='#aaa'}>
+                                          onMouseLeave={e => e.currentTarget.style.color='#aaa'} aria-label="Eliminar comentario">
                                     ✕
                                   </button>
                                 )}
@@ -7976,11 +7999,11 @@ function FederacionOnboarding({ user, onDone, onLogout }) {
           {error && <div className="login-error">{error}</div>}
 
           <div className="tabs" style={{marginBottom:'1.25rem'}}>
-            <button type="button" className={`tab ${modo==='crear'?'active':''}`}
+            <button type="button" className={`tab ${modo==='crear'?'active':''}`} aria-pressed={modo==='crear'}
                     onClick={() => { setModo('crear'); setError(''); }}>
               Crear federación
             </button>
-            <button type="button" className={`tab ${modo==='unirse'?'active':''}`}
+            <button type="button" className={`tab ${modo==='unirse'?'active':''}`} aria-pressed={modo==='unirse'}
                     onClick={() => { setModo('unirse'); setError(''); }}>
               Unirme a una federación
             </button>
@@ -8863,13 +8886,13 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
                                               style={{marginLeft:3, padding:'.2rem .45rem', fontSize:'.75rem',
                                                       border:'1.5px solid var(--borde)', borderRadius:6,
                                                       cursor: ordenSup[j.id] === 1 ? 'default' : 'pointer',
-                                                      background:'var(--fondo-alt)', opacity: ordenSup[j.id] === 1 ? .35 : 1}}>▲</button>
+                                                      background:'var(--fondo-alt)', opacity: ordenSup[j.id] === 1 ? .35 : 1}} aria-label="Subir">▲</button>
                                       <button className="btn-ali" onClick={() => moverSuplente(j.id, +1)}
                                               disabled={ordenSup[j.id] === nS}
                                               style={{marginLeft:2, padding:'.2rem .45rem', fontSize:'.75rem',
                                                       border:'1.5px solid var(--borde)', borderRadius:6,
                                                       cursor: ordenSup[j.id] === nS ? 'default' : 'pointer',
-                                                      background:'var(--fondo-alt)', opacity: ordenSup[j.id] === nS ? .35 : 1}}>▼</button>
+                                                      background:'var(--fondo-alt)', opacity: ordenSup[j.id] === nS ? .35 : 1}} aria-label="Bajar">▼</button>
                                     </span>
                                   )}
                                   {[['T','Titular','Tit','#198754'],['S','Suplente','Sup','#fd7e14'],['F','Fuera','Fuera','#6c757d']].map(([op, etiq, corto, col]) => (
@@ -8942,7 +8965,7 @@ function Alineacion({ participanteId, participanteNombre, jornadaActual, federac
                                 {flecha(j, +1, ordenPen[j.id] === nPen)}
                                 <button className="btn-ali" onClick={() => togglePenalti(j.id)} title="Quitar del orden"
                                         style={{marginLeft:3, padding:'.15rem .45rem', fontSize:'.72rem', border:'1.5px solid #dc3545',
-                                                borderRadius:6, background:'var(--fondo-alt)', color:'#dc3545', cursor:'pointer'}}>✕</button>
+                                                borderRadius:6, background:'var(--fondo-alt)', color:'#dc3545', cursor:'pointer'}} aria-label="Quitar del orden">✕</button>
                               </td>
                             )}
                           </tr>
@@ -9477,7 +9500,7 @@ function AdminPujas({ participantes, federacion, actorNombre }) {
             Actualizar
           </button>
           <button onClick={() => { setVerHistorial(v => !v); if (!verHistorial) cargarHistorial(); }}
-                  className={`chip${verHistorial ? ' on' : ''}`}>
+                  className={`chip${verHistorial ? ' on' : ''}`} aria-pressed={!!(verHistorial)}>
             {verHistorial ? 'Ocultar historial' : 'Ver historial'}
           </button>
         </div>
@@ -10434,7 +10457,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
       {(() => {
         const btnTab = (k, l) => (
           <button key={k} onClick={() => setTabColores(k)}
-                  className={`chip${tabColores===k ? ' on' : ''}`}>
+                  className={`chip${tabColores===k ? ' on' : ''}`} aria-pressed={!!(tabColores===k)}>
             {l}
           </button>
         );
@@ -10519,7 +10542,7 @@ function AdminFederacion({ federacion, onFederacionUpdate, participantes = [], o
           )}
 
           <button onClick={() => delRegla(tabColores, idx)}
-                  className="btn btn-peligro" style={{marginLeft:'auto', alignSelf:'center'}}>
+                  className="btn btn-peligro" style={{marginLeft:'auto', alignSelf:'center'}} aria-label="Quitar">
             ×
           </button>
         </div>
@@ -10822,7 +10845,7 @@ function AdminEquipos({ participantes, federacion, onParticipantesChange, actorN
         </div>
         <div className="tabs" style={{marginBottom:0}}>
           {[['plantilla','Plantilla'],['puntos','Puntos por jornada'],['penalizaciones','Premios y Penalizaciones']].map(([k,l]) => (
-            <button key={k} className={`tab ${subtab===k?'active':''}`} onClick={() => setSubtab(k)}>{l}</button>
+            <button key={k} className={`tab ${subtab===k?'active':''}`} aria-pressed={subtab===k} onClick={() => setSubtab(k)}>{l}</button>
           ))}
         </div>
       </div>
@@ -11225,11 +11248,11 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
   return (
     <div>
       <div className="tabs">
-        <button className={`tab ${subtab==='recibidas'?'active':''}`} onClick={() => setSubtab('recibidas')}>
+        <button className={`tab ${subtab==='recibidas'?'active':''}`} aria-pressed={subtab==='recibidas'} onClick={() => setSubtab('recibidas')}>
           Recibidas {pendientes.length > 0 && <span style={{background:'#dc3545',color:'#fff',borderRadius:'50%',padding:'0 5px',fontSize:'.75rem',marginLeft:4}}>{pendientes.length}</span>}
         </button>
-        <button className={`tab ${subtab==='enviadas'?'active':''}`} onClick={() => setSubtab('enviadas')}>Enviadas</button>
-        <button className={`tab ${subtab==='pujas'?'active':''}`} onClick={() => setSubtab('pujas')}>
+        <button className={`tab ${subtab==='enviadas'?'active':''}`} aria-pressed={subtab==='enviadas'} onClick={() => setSubtab('enviadas')}>Enviadas</button>
+        <button className={`tab ${subtab==='pujas'?'active':''}`} aria-pressed={subtab==='pujas'} onClick={() => setSubtab('pujas')}>
           Pujas del mercado {misPujas?.length > 0 && <span style={{background:'var(--verde)',color:'#fff',borderRadius:'50%',padding:'0 5px',fontSize:'.75rem',marginLeft:4}}>{misPujas.length}</span>}
         </button>
       </div>
@@ -11330,7 +11353,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
       {/* ── Modal editar puja ── */}
       {editPuja && (
         <div className="overlay" onClick={() => setEditPuja(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Editar puja</h3>
             <p style={{fontSize:'.88rem', color:'var(--texto2)', marginBottom:'1rem'}}>
               Modifica tu puja por <strong>
@@ -11364,7 +11387,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
       {/* ── Modal rechazo ── */}
       {rechazModal && (
         <div className="overlay" onClick={() => setRechazModal(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Rechazar oferta</h3>
             <p style={{fontSize:'.88rem', color:'var(--texto2)', marginBottom:'1rem'}}>
               Puedes enviar un mensaje al equipo ofertante explicando el motivo o indicando el precio que pides.
@@ -11391,7 +11414,7 @@ function Ofertas({ miParticipanteId, participantes, federacion, isAdmin, onBadge
       {/* ── Modal editar importe ── */}
       {editModal && (
         <div className="overlay" onClick={() => setEditModal(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
+          <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
             <h3>Editar oferta</h3>
             <p style={{fontSize:'.88rem', color:'var(--texto2)', marginBottom:'1rem'}}>
               Cambia el importe de tu oferta por <strong>
@@ -11780,7 +11803,7 @@ function AdminJugadores({ participantes, federacion, actorNombre, esAdminPlatafo
             ))}
           </div>
           <button onClick={() => setVerBaja(v => !v)}
-                  className={`chip${verBaja ? ' on' : ''}`}>
+                  className={`chip${verBaja ? ' on' : ''}`} aria-pressed={!!(verBaja)}>
             {verBaja ? '👁 Ocultando bajas' : '👁 Ver bajas'}
           </button>
         </div>
@@ -12147,7 +12170,7 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
       <div style={{display:'flex', gap:'.5rem', marginBottom:'1rem', flexWrap:'wrap', alignItems:'center'}}>
         {['pendiente','aprobada','rechazada','todas'].map(f => (
           <button key={f} onClick={() => setFiltro(f)}
-                  className={`chip${filtro===f ? ' on' : ''}`}>
+                  className={`chip${filtro===f ? ' on' : ''}`} aria-pressed={!!(filtro===f)}>
             {f.charAt(0).toUpperCase() + f.slice(1)}{f !== 'todas' && ` (${cesiones.filter(c => c.estado === f).length})`}
           </button>
         ))}
@@ -12192,7 +12215,7 @@ function AdminCesiones({ federacion, participantes, actorNombre }) {
                         </button>
                       )}
                       <button onClick={() => borrar(c.id)}
-                              className="btn btn-sec btn-sm">
+                              className="btn btn-sec btn-sm" aria-label="Quitar">
                         ✕
                       </button>
                     </td>
@@ -12522,7 +12545,7 @@ function AdminNoJugo({ federacion, participantes, actorNombre }) {
         <div style={{display:'flex', gap:'.28rem', flexWrap:'wrap'}}>
           {Array.from({length:38}, (_, i) => i+1).map(j => (
             <button key={j} onClick={() => { setJornada(j); setMsg(''); }}
-                    className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
+                    className={`chip chip-xs${jornada===j ? ' on' : ''}`} aria-pressed={!!(jornada===j)}>
               {j}
             </button>
           ))}
@@ -14296,7 +14319,7 @@ function SorteoGrupos({ federacion, participantes, nombre, esPuntos, busy, estil
         {ordenados.map(p => {
           const on = sel.includes(p.id);
           return (
-            <span key={p.id} onClick={() => tog(p.id)}
+            <span tabIndex={0} data-clic onKeyDown={teclaClic} role="button" key={p.id} onClick={() => tog(p.id)}
                   style={{padding:'.15rem .45rem', borderRadius:10, cursor:'pointer', fontSize:'.76rem',
                           border:`1.5px solid ${on ? 'var(--verde)' : 'var(--borde)'}`, background: on ? 'rgba(40,167,69,.1)' : 'var(--fondo-alt)'}}>
               {on ? '✓ ' : ''}{p.nombre}
@@ -15731,8 +15754,8 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                        style={{...rowB, marginBottom:'.3rem', cursor:'grab', opacity: arrastrando === c.id ? .4 : 1}}>
                     <span style={{color:'var(--texto2)'}}>⠿</span>
                     <span style={{flex:1, fontWeight:600}}>{k + 2}. {c.nombre}</span>
-                    <button className="btn btn-sec btn-sm" disabled={k === 0} onClick={() => moverEnGrupo(compSel, c.id, k - 1)} title="Subir">↑</button>
-                    <button className="btn btn-sec btn-sm" disabled={k === hijos.length - 1} onClick={() => moverEnGrupo(compSel, c.id, k + 1)} title="Bajar">↓</button>
+                    <button className="btn btn-sec btn-sm" disabled={k === 0} onClick={() => moverEnGrupo(compSel, c.id, k - 1)} title="Subir" aria-label="Subir">↑</button>
+                    <button className="btn btn-sec btn-sm" disabled={k === hijos.length - 1} onClick={() => moverEnGrupo(compSel, c.id, k + 1)} title="Bajar" aria-label="Bajar">↓</button>
                   </div>
                 ))}
               </div>
@@ -15817,7 +15840,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                       {calculada ? '↻ Recalcular' : '▶ Calcular'}
                     </button>
                     <button title="Quitar jornada" onClick={() => guardarJornadasFase(jornadasFase.filter(x => x !== j))}
-                            className="btn-texto peligro">×</button>
+                            className="btn-texto peligro" aria-label="Quitar jornada">×</button>
                   </span>
                 );
               })}
@@ -15853,7 +15876,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                   {miembros.map(pid=>(
                     <span key={pid} style={{display:'inline-flex', alignItems:'center', gap:'.2rem', padding:'.12rem .4rem', borderRadius:10, border:'1.5px solid var(--borde)', background:'var(--fondo-alt)', fontSize:'.78rem'}}>
                       {nomMap[pid]||pid}
-                      <button onClick={()=>removeTeam(g.id,pid)} className="btn-texto peligro" style={{fontSize:'.72rem'}}>×</button>
+                      <button onClick={()=>removeTeam(g.id,pid)} className="btn-texto peligro" style={{fontSize:'.72rem'}} aria-label="Quitar">×</button>
                     </span>
                   ))}
                 </div>
@@ -15864,7 +15887,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                       {participantes.filter(p=>!miembros.includes(p.id)).map(p=><option key={p.id} value={p.id}>{p.nombre}</option>)}
                     </select>
                     <button className="btn-ok" onClick={()=>addTeam(g.id,addPid)}>Añadir</button>
-                    <button className="btn-cancel" onClick={()=>{setAddToGrupo(null);setAddPid('');}}>✕</button>
+                    <button className="btn-cancel" onClick={()=>{setAddToGrupo(null);setAddPid('');}} aria-label="Quitar">✕</button>
                   </div>
                 ) : (
                   <button className="btn btn-sec btn-sm" onClick={()=>setAddToGrupo(g.id)}>+ Equipo</button>
@@ -15908,7 +15931,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                           <div key={m.id} style={{fontSize:'.8rem', color:'var(--texto2)', display:'flex', alignItems:'center', gap:'.5rem', padding:'.1rem 0'}}>
                             <span style={{flex:1}}>{nomMap[m.participante_local_id]||'?'} <span style={{opacity:.5}}>vs</span> {nomMap[m.participante_visitante_id]||'?'}</span>
                             {m.goles_local!=null && <span style={{fontWeight:700, color:'var(--texto)', fontSize:'.82rem', minWidth:40, textAlign:'center'}}>{m.goles_local}—{m.goles_visitante}</span>}
-                            <button className="btn btn-peligro btn-xs" onClick={()=>borrarPartido(m.id)}>×</button>
+                            <button className="btn btn-peligro btn-xs" onClick={()=>borrarPartido(m.id)} aria-label="Quitar">×</button>
                           </div>
                         ))}
                       </div>
@@ -16021,17 +16044,17 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
                           )}
                           <button disabled={busy||!m.jornada_fantasy} title="Recalcular el resultado con los puntos actuales"
                             className="btn btn-sec btn-xs" style={{opacity:m.jornada_fantasy?1:.45}}
-                            onClick={()=>calcularSuelto(m)}>↻</button>
+                            onClick={()=>calcularSuelto(m)} aria-label="Recalcular el resultado con los puntos actuales">↻</button>
                           {faseAct?.penaltis && m.goles_local === m.goles_visitante && (
                             <button disabled={busy} title="Escribir a mano el marcador de la tanda de penaltis"
-                              className="btn btn-sec btn-xs" onClick={()=>penaltisManual(m)}>✎</button>
+                              className="btn btn-sec btn-xs" onClick={()=>penaltisManual(m)} aria-label="Escribir a mano el marcador de la tanda de penaltis">✎</button>
                           )}
                         </span>
                       : <button disabled={busy||!m.jornada_fantasy} className="btn btn-sec btn-sm" style={{opacity:m.jornada_fantasy?1:.45}} onClick={()=>calcularSuelto(m)}>▶ Calcular</button>
                     }
                   </td>
                   <td style={{textAlign:'right',padding:'.35rem .5rem'}}>
-                    <button className="btn btn-peligro btn-sm" onClick={()=>borrarPartido(m.id)}>×</button>
+                    <button className="btn btn-peligro btn-sm" onClick={()=>borrarPartido(m.id)} aria-label="Quitar">×</button>
                   </td>
                 </tr>
               ))}
@@ -16739,7 +16762,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                            onChange={() => editarCruce(c, c.exento ? { exento: false } : { exento: true, visitante_id: null })} />
                     Exento
                   </label>
-                  <button disabled={busy} className="btn btn-peligro btn-xs" onClick={() => borrarCruce(c)}>×</button>
+                  <button disabled={busy} className="btn btn-peligro btn-xs" onClick={() => borrarCruce(c)} aria-label="Quitar">×</button>
                 </div>
                 {ms.map(m => {
                   const posibleTanda = partidoJugado(m) && requiereTandaElim(m, m.goles_local, m.goles_visitante, fase, partidos);
@@ -16756,7 +16779,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
                         {partidoJugado(m) ? '↻' : '▶ Calcular'}
                       </button>
                       {posibleTanda && <button disabled={busy} title="Escribir a mano el marcador de la tanda de penaltis"
-                                               className="btn btn-sec btn-xs" onClick={() => penManual(m)}>✎</button>}
+                                               className="btn btn-sec btn-xs" onClick={() => penManual(m)} aria-label="Escribir a mano el marcador de la tanda de penaltis">✎</button>}
                       <div style={{flexBasis:'100%'}}><DetalleTanda m={m} nombre={nom} /></div>
                     </div>
                   );
@@ -17095,7 +17118,7 @@ function AdminSuiza({ federacion, fase, compId, compNombre, participantes, nomMa
         {selEq != null
           ? [...participantes].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map(p => {
               const on = selEq.includes(p.id);
-              return <span key={p.id} style={chip(on)} onClick={() => setSelEq(s => on ? s.filter(x => x !== p.id) : [...s, p.id])}>{on ? '✓ ' : ''}{p.nombre}</span>;
+              return <span tabIndex={0} data-clic onKeyDown={teclaClic} role="button" key={p.id} style={chip(on)} onClick={() => setSelEq(s => on ? s.filter(x => x !== p.id) : [...s, p.id])}>{on ? '✓ ' : ''}{p.nombre}</span>;
             })
           : equipos.length ? equipos.map(pid => <span key={pid} style={{...chip(false), cursor:'default'}}>{nom(pid)}</span>)
           : <span style={{color:'var(--texto2)'}}>Sin equipos: pulsa Editar.</span>}
@@ -17584,7 +17607,7 @@ function EditorCierrePalmares({ federacion, participantes, valor, onChange }) {
                 <div key={i} style={{display:'flex', gap:'.4rem', fontSize:'.8rem', padding:'.12rem 0', alignItems:'center'}}>
                   <span style={{flex:1}}>{PALMARES_RECORDS[r.tipo].titulo}: <strong>{fmtNumPalmares(r.valor)}</strong> · {r.equipo}{r.detalle ? ` · ${r.detalle}` : ''}</span>
                   <button onClick={() => quitarRecord(i)} title="Quitar"
-                          className="btn-texto peligro">✕</button>
+                          className="btn-texto peligro" aria-label="Quitar">✕</button>
                 </div>
               ))}
             </details>
@@ -17639,7 +17662,7 @@ function NuevaCompeticionPalmares({ participantes, divisiones, valor, onChange, 
             {principales.map(n => <option key={n} value={n}>🩹 Consolación de {n}</option>)}
           </select>
         )}
-        {onQuitar && <button onClick={onQuitar} className="btn-texto peligro">✕</button>}
+        {onQuitar && <button onClick={onQuitar} className="btn-texto peligro" aria-label="Quitar">✕</button>}
       </div>
       <textarea value={valor.lista} rows={4} onChange={e => onChange({ ...valor, lista: e.target.value })}
                 placeholder={valor.tipo === 'torneo'
@@ -17722,7 +17745,7 @@ function EntradaPalmaresAdmin({ e, f = e, comp, participantes, onEditar, onDesca
       <input placeholder="Nota" maxLength={120} value={f.detalle ?? ''} onChange={ev => setF({ ...f, detalle: ev.target.value })}
              style={{...inpPalmares, width:110}} />
       {sucio && <button className="btn-ok" style={{padding:'.25rem .6rem', fontSize:'.78rem'}} onClick={guardar}>Guardar</button>}
-      <button onClick={borrar} title="Quitar" className="btn-texto peligro">✕</button>
+      <button onClick={borrar} title="Quitar" className="btn-texto peligro" aria-label="Quitar">✕</button>
     </div>
   );
 }
@@ -18552,7 +18575,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                   {rs.map(r => (
                     <div key={r.id} style={{display:'flex', gap:'.4rem', fontSize:'.8rem', padding:'.15rem 0', alignItems:'center'}}>
                       <span style={{flex:1}}>{PALMARES_RECORDS[r.tipo]?.titulo}: <strong>{fmtNumPalmares(r.valor)}</strong> · {r.equipo}{r.detalle ? ` · ${r.detalle}` : ''}</span>
-                      <button onClick={() => borrarRecord(r)} className="btn-texto peligro">✕</button>
+                      <button onClick={() => borrarRecord(r)} className="btn-texto peligro" aria-label="Quitar">✕</button>
                     </div>
                   ))}
                   {recordNuevo?.temporada_id === t.id
@@ -18568,7 +18591,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                         <input placeholder="Detalle (J12, 5-0…)" maxLength={120} value={recordNuevo.detalle}
                                onChange={e => setRecordNuevo({ ...recordNuevo, detalle: e.target.value })} style={{...inpPalmares, width:130}} />
                         <button className="btn-ok" style={{padding:'.25rem .7rem', fontSize:'.8rem'}} onClick={guardarRecord}>Añadir</button>
-                        <button onClick={() => setRecordNuevo(null)} className="btn-texto peligro">✕</button>
+                        <button onClick={() => setRecordNuevo(null)} className="btn-texto peligro" aria-label="Quitar">✕</button>
                       </div>
                     : <button onClick={() => setRecordNuevo({ temporada_id: t.id, tipo: 'mejor_jornada', valor: '', equipo: '', detalle: '' })}
                               className="btn-texto" style={{fontSize:'.8rem'}}>+ Récord</button>}
@@ -18689,7 +18712,7 @@ function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipa
       {secciones.length > 1 && (
         <div className="tabs">
           {secciones.map(([k, l]) => (
-            <button key={k} className={`tab ${sec[0] === k ? 'active' : ''}`} onClick={() => ir([k])}>{l}</button>
+            <button key={k} className={`tab ${sec[0] === k ? 'active' : ''}`} aria-pressed={sec[0] === k} onClick={() => ir([k])}>{l}</button>
           ))}
         </div>
       )}
@@ -18781,7 +18804,7 @@ function SelectorFederacion({ misParticipantes, adminFeds, authUser, onSeleccion
               const pos  = posiciones[p.id];
               const esAdmin = fed?.admin_user_id === authUser?.id;
               return (
-                <div key={p.id} className="card"
+                <div key={p.id} className="card" role="button" tabIndex={0} data-clic onKeyDown={teclaClic}
                      style={{display:'flex', alignItems:'center', gap:'1.25rem', cursor:'pointer',
                              transition:'box-shadow .15s', padding:'1rem 1.25rem'}}
                      onClick={() => onSeleccionar(p, fed)}>
@@ -18814,7 +18837,7 @@ function SelectorFederacion({ misParticipantes, adminFeds, authUser, onSeleccion
               );
             })}
             {adminSinEquipo.map(f => (
-              <div key={f.id} className="card"
+              <div key={f.id} className="card" role="button" tabIndex={0} data-clic onKeyDown={teclaClic}
                    style={{display:'flex', alignItems:'center', gap:'1.25rem', cursor:'pointer', padding:'1rem 1.25rem'}}
                    onClick={() => onSeleccionar(null, f)}>
                 <div style={{width:52, height:52, flexShrink:0, borderRadius:10, background:'var(--borde)',
@@ -19791,7 +19814,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
                           if (id !== compSel) { setFases([]); setGrupos([]); setPartidos([]); setCruces([]); }
                           setRutaTor(vistaT === 'general' || vistaT === 'fases' ? [id] : [id, vistaT]);
                         }}
-                  className={`chip${on ? ' on' : ''}`}>
+                  className={`chip${on ? ' on' : ''}`} aria-pressed={!!(on)}>
                   {t}
                 </button>
               );
@@ -19802,7 +19825,7 @@ function TorneosVista({ federacion, participantes, isAdmin }) {
           <div style={{display:'flex', gap:'.4rem', marginTop:'.5rem'}}>
             {[['fases', '🏆 Competición'], ['stats', '📊 Estadísticas'], ['pred', '🔮 Predicción']].map(([k, t]) => (
               <button key={k} onClick={() => setRutaTor(k === 'fases' ? [compSel] : [compSel, k])}
-                className={`chip${vistaT === k ? ' on' : ''}`}>
+                className={`chip${vistaT === k ? ' on' : ''}`} aria-pressed={!!(vistaT === k)}>
                 {t}
               </button>
             ))}
@@ -20096,7 +20119,7 @@ function LogrosVista({ federacion, participantes }) {
       <div style={{display:'flex', gap:'.4rem', marginBottom:'.75rem'}}>
         {[['tarjetas', '🔲 Tarjetas'], ['tabla', '📋 Tabla']].map(([v, l]) => (
           <button key={v} onClick={() => setVistaLogros(v)}
-                  className={`chip${vistaLogros===v ? ' on' : ''}`}>
+                  className={`chip${vistaLogros===v ? ' on' : ''}`} aria-pressed={!!(vistaLogros===v)}>
             {l}
           </button>
         ))}
@@ -20104,7 +20127,7 @@ function LogrosVista({ federacion, participantes }) {
       <div style={{display:'flex', gap:'.35rem', marginBottom:'.75rem', flexWrap:'wrap'}}>
         {[{ id: 'todos', nombre: 'Todos', icono: '' }, ...gruposLogros(Object.keys(LOGROS_CATALOGO).map(cat => ({ cat })))].map(t => (
           <button key={t.id} onClick={() => setTemaSel(t.id)}
-                  className={`chip${temaSel===t.id ? ' on' : ''}`}>
+                  className={`chip${temaSel===t.id ? ' on' : ''}`} aria-pressed={!!(temaSel===t.id)}>
             {t.icono} {t.nombre}
           </button>
         ))}
@@ -20984,9 +21007,9 @@ function QuinielaVista({ federacion, participantes, miParticipanteId, isAdmin })
   return (
     <div>
       <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${tab==='jornada'?'active':''}`} onClick={() => setTab('jornada')}>Jornada</button>
-        <button className={`tab ${tab==='clasificacion'?'active':''}`} onClick={() => setTab('clasificacion')}>Clasificación</button>
-        {esDelegado && <button className={`tab ${tab==='control'?'active':''}`} onClick={() => setTab('control')}>🗂️ Delegado</button>}
+        <button className={`tab ${tab==='jornada'?'active':''}`} aria-pressed={tab==='jornada'} onClick={() => setTab('jornada')}>Jornada</button>
+        <button className={`tab ${tab==='clasificacion'?'active':''}`} aria-pressed={tab==='clasificacion'} onClick={() => setTab('clasificacion')}>Clasificación</button>
+        {esDelegado && <button className={`tab ${tab==='control'?'active':''}`} aria-pressed={tab==='control'} onClick={() => setTab('control')}>🗂️ Delegado</button>}
       </div>
 
       {tab === 'clasificacion' && (resultados === null ? <Spinner />
@@ -21755,7 +21778,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const nombreComp = id => datos.competiciones.find(c => c.id === id)?.nombre;
   const entradasDe = cid => datos.entradas.filter(e => e.competicion_id === cid);
   const subtab = (k, t) => (
-    <button className={`tab ${vista === k ? 'active' : ''}`} onClick={() => setVista(k)}>{t}</button>
+    <button className={`tab ${vista === k ? 'active' : ''}`} aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>
   );
   const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
   const clavesUsadas = [...new Map(datos.competiciones.map(c => [clavePalmares(c), c])).values()];
@@ -21875,7 +21898,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
                   const rk = i > 0 && resumen[i - 1].puntos === eq.puntos && resumen[i - 1].titulos === eq.titulos ? null : i + 1;
                   return (
                     <React.Fragment key={eq.clave}>
-                      <tr onClick={() => setAbierto(abierto === eq.clave ? null : eq.clave)}
+                      <tr tabIndex={0} data-clic onKeyDown={teclaClic} onClick={() => setAbierto(abierto === eq.clave ? null : eq.clave)}
                           style={{cursor:'pointer', fontWeight: eq.participante_id && eq.participante_id === miParticipanteId ? 700 : undefined,
                                   background: eq.participante_id ? 'rgba(47,158,85,.12)' : undefined}}>
                         <td style={num}>{rk ?? ''}</td>
@@ -21997,7 +22020,7 @@ function MapaPalmares({ resumen, temporadas, miParticipanteId }) {
                       const c = fila[t.id];
                       const activa = sel?.clave === eq.clave && sel?.tid === t.id;
                       return (
-                        <td key={t.id} onClick={() => c && setSel(activa ? null : { clave: eq.clave, tid: t.id })}
+                        <td tabIndex={0} data-clic onKeyDown={teclaClic} role="button" key={t.id} onClick={() => c && setSel(activa ? null : { clave: eq.clave, tid: t.id })}
                             title={c ? `${eq.nombre} · ${t.nombre}: ${fmtNumPalmares(c.pts)} pts` : ''}
                             style={{minWidth:38, height:24, textAlign:'center', borderRadius:4, fontVariantNumeric:'tabular-nums',
                                     cursor: c ? 'pointer' : 'default', whiteSpace:'nowrap',
@@ -22195,7 +22218,7 @@ function CuadroCampeonesPalmares({ datos, miParticipanteId }) {
                     const mio = campeones.some(e => e.participante_id && e.participante_id === miParticipanteId);
                     const activa = sel === c.id;
                     return (
-                      <td key={g.clave} onClick={() => setSel(activa ? null : c.id)}
+                      <td tabIndex={0} data-clic onKeyDown={teclaClic} role="button" key={g.clave} onClick={() => setSel(activa ? null : c.id)}
                           title={campeones.map(e => e.equipo).join(' y ') || 'Sin campeón registrado'}
                           style={{cursor:'pointer', padding:'.25rem .45rem', borderRadius:6, whiteSpace:'nowrap', maxWidth:150, overflow:'hidden', textOverflow:'ellipsis',
                                   background: g.menor ? 'rgba(168,169,173,.14)' : 'rgba(245,166,35,.13)',
@@ -22443,23 +22466,23 @@ function Competiciones({ federacion, participantes, isAdmin, miParticipanteId, r
   return (
     <div>
       <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${tab==='calendario'?'active':''}`}
+        <button className={`tab ${tab==='calendario'?'active':''}`} aria-pressed={tab==='calendario'}
                 onClick={() => setTab('calendario')}>Liga Fantástica</button>
-        <button className={`tab ${tab==='h2h'?'active':''}`}
+        <button className={`tab ${tab==='h2h'?'active':''}`} aria-pressed={tab==='h2h'}
                 onClick={() => setTab('h2h')}>Liga FILFA</button>
-        <button className={`tab ${tab==='torneos'?'active':''}`}
+        <button className={`tab ${tab==='torneos'?'active':''}`} aria-pressed={tab==='torneos'}
                 onClick={() => setTab('torneos')}>Torneos</button>
-        <button className={`tab ${tab==='jugadores'?'active':''}`}
+        <button className={`tab ${tab==='jugadores'?'active':''}`} aria-pressed={tab==='jugadores'}
                 onClick={() => setTab('jugadores')}>🏅 Jugadores</button>
         {federacion?.quiniela_habilitada && (
-          <button className={`tab ${tab==='quiniela'?'active':''}`}
+          <button className={`tab ${tab==='quiniela'?'active':''}`} aria-pressed={tab==='quiniela'}
                   onClick={() => setTab('quiniela')}>🎯 Quiniela</button>
         )}
         {MOSTRAR_PESTANA_LOGROS && federacion?.logros_habilitado && (
-          <button className={`tab ${tab==='logros'?'active':''}`}
+          <button className={`tab ${tab==='logros'?'active':''}`} aria-pressed={tab==='logros'}
                   onClick={() => setTab('logros')}>🏆 Logros</button>
         )}
-        <button className={`tab ${tab==='palmares'?'active':''}`}
+        <button className={`tab ${tab==='palmares'?'active':''}`} aria-pressed={tab==='palmares'}
                 onClick={() => setTab('palmares')}>🏛️ Palmarés</button>
       </div>
       {tab === 'calendario' && (
@@ -22829,8 +22852,8 @@ function App() {
       <RutaCtx.Provider value={{ vista, ruta, navegar: navegarA }}>
         {(vista === 'Alineación' || vista === 'Mi Plantilla') && (
           <div className="subtabs-vista">
-            <button className={`tab ${vista === 'Alineación' ? 'active' : ''}`} onClick={() => navegarA('Alineación')}>📋 Alineación</button>
-            <button className={`tab ${vista === 'Mi Plantilla' ? 'active' : ''}`} onClick={() => navegarA('Mi Plantilla')}>👕 Plantilla</button>
+            <button className={`tab ${vista === 'Alineación' ? 'active' : ''}`} aria-pressed={vista === 'Alineación'} onClick={() => navegarA('Alineación')}>📋 Alineación</button>
+            <button className={`tab ${vista === 'Mi Plantilla' ? 'active' : ''}`} aria-pressed={vista === 'Mi Plantilla'} onClick={() => navegarA('Mi Plantilla')}>👕 Plantilla</button>
           </div>
         )}
         {vista === 'Mi Plantilla' && (
@@ -24243,10 +24266,10 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
   return (
     <div>
       <div className="tabs">
-        <button className={`tab ${tab==='clasificacion'?'active':''}`} onClick={() => setTab('clasificacion')}>Clasificación H2H</button>
-        <button className={`tab ${tab==='calendario'?'active':''}`}    onClick={() => setTab('calendario')}>Calendario</button>
-        <button className={`tab ${tab==='estadisticas'?'active':''}`}  onClick={() => setTab('estadisticas')}>Estadísticas</button>
-        <button className={`tab ${tab==='prediccion'?'active':''}`}    onClick={() => setTab('prediccion')}>🔮 Predicción</button>
+        <button className={`tab ${tab==='clasificacion'?'active':''}`} aria-pressed={tab==='clasificacion'} onClick={() => setTab('clasificacion')}>Clasificación H2H</button>
+        <button className={`tab ${tab==='calendario'?'active':''}`} aria-pressed={tab==='calendario'}    onClick={() => setTab('calendario')}>Calendario</button>
+        <button className={`tab ${tab==='estadisticas'?'active':''}`} aria-pressed={tab==='estadisticas'}  onClick={() => setTab('estadisticas')}>Estadísticas</button>
+        <button className={`tab ${tab==='prediccion'?'active':''}`} aria-pressed={tab==='prediccion'}    onClick={() => setTab('prediccion')}>🔮 Predicción</button>
         {isAdmin && <button onClick={() => {
           // ── Hoja Calendario ──
           const calHeader = ['Jornada', 'División', 'Local', 'Goles Local', 'Goles Visitante', 'Visitante', 'Pts Fantasy Local', 'Pts Fantasy Visitante'];
@@ -24321,7 +24344,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                 <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap'}}>
                   {jornadas.map(j => (
                     <button key={j} onClick={() => setJornada(j)}
-                            className={`chip chip-xs${jornada===j ? ' on' : ''}`}>
+                            className={`chip chip-xs${jornada===j ? ' on' : ''}`} aria-pressed={!!(jornada===j)}>
                       J{j}
                     </button>
                   ))}
@@ -24585,7 +24608,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                                   .map(n => ['ult' + n, 'Últimos ' + n]),
                 ['historial','Por jornada']].map(([k,l]) => (
                 <button key={k} onClick={() => setSubTabClasif(k)}
-                        className={`chip${subTabClasif===k ? ' on' : ''}`}>
+                        className={`chip${subTabClasif===k ? ' on' : ''}`} aria-pressed={!!(subTabClasif===k)}>
                   {l}
                 </button>
               ))}
@@ -24610,7 +24633,7 @@ function LigaH2H({ federacion, participantes, isAdmin, miParticipanteId }) {
                       <div style={{display:'flex', gap:'.25rem', flexWrap:'wrap'}}>
                         {jornadasJugadas.map(j => (
                           <button key={j} onClick={() => setJornadaHistorial(j)}
-                                  className={`chip chip-xs${jSel===j ? ' on' : ''}`}>
+                                  className={`chip chip-xs${jSel===j ? ' on' : ''}`} aria-pressed={!!(jSel===j)}>
                             J{j}
                           </button>
                         ))}
@@ -26547,9 +26570,9 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                 <span style={{flex:1, fontSize:'.9rem'}}>{CRITERIOS_H2H[crit]}</span>
                 <div style={{display:'flex', gap:'.25rem'}}>
                   <button onClick={() => moverCrit(i, -1)} disabled={i === 0}
-                          className="btn btn-sec btn-sm" style={{opacity: i === 0 ? .3 : 1}}>▲</button>
+                          className="btn btn-sec btn-sm" style={{opacity: i === 0 ? .3 : 1}} aria-label="Subir">▲</button>
                   <button onClick={() => moverCrit(i, 1)} disabled={i === desempateOrden.length - 1}
-                          className="btn btn-sec btn-sm" style={{opacity: i === desempateOrden.length - 1 ? .3 : 1}}>▼</button>
+                          className="btn btn-sec btn-sm" style={{opacity: i === desempateOrden.length - 1 ? .3 : 1}} aria-label="Bajar">▼</button>
                 </div>
               </div>
             ))}
@@ -26599,7 +26622,7 @@ function AdminLigaH2H({ federacion, participantes, onFederacionUpdate, isModerad
                     </td>
                     <td style={{padding:'.25rem .4rem'}}>
                       <button onClick={() => setBaremo(b => b.filter((_, j) => j !== i))}
-                              className="btn btn-peligro btn-sm">
+                              className="btn btn-peligro btn-sm" aria-label="Quitar">
                         ✕
                       </button>
                     </td>
@@ -27202,7 +27225,7 @@ function Ayuda({ isAdmin, maxJugadores = 14, pctVenta = 100 }) {
         const esta = abierto === sec.id;
         return (
           <div key={sec.id} style={styleCard}>
-            <div style={styleHeader(esta)} onClick={() => toggle(sec.id)}>
+            <div tabIndex={0} data-clic onKeyDown={teclaClic} role="button" style={styleHeader(esta)} onClick={() => toggle(sec.id)}>
               <span>{sec.titulo}</span>
               <span style={{fontSize:'.8rem', opacity:.8}}>{esta ? '▲' : '▼'}</span>
             </div>

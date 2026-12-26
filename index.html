@@ -6,6 +6,16 @@
   <title>Fantasy LaLiga</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#0f2044" />
+  <script>
+    // Tema: 'auto' (el del sistema) | 'claro' | 'oscuro', guardado en este navegador.
+    (function () {
+      try {
+        var t = localStorage.getItem('filfa_tema') || 'auto';
+        var o = t === 'oscuro' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-tema', o ? 'oscuro' : 'claro');
+      } catch (e) {}
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -40,6 +50,65 @@
       --fondo2:    rgba(230,238,252,0.60);
       --radio:     8px;
     }
+
+    /* ── Modo oscuro ─────────────────────────────────────────────
+       Las mismas variables con otros valores. Los pocos colores fijos del código
+       (avisos amarillos, fondos blancos…) se corrigen abajo por su valor. */
+    html[data-tema=oscuro] {
+      color-scheme: dark;
+      --verde:     #8fb4ff;
+      --verde2:    #a9c4ff;
+      --gris:      #2b3a55;
+      --borde:     #4f78b5;
+      --texto:     #e3eaf6;
+      --texto2:    #a9bbd6;
+      --bg-html:   #0b1220;
+      --bg-body:   #0b1220;
+      --card-bg:   rgba(22,32,54,0.97);
+      --modal-bg:  #18233b;
+      --tab-bg:    rgba(60,85,130,0.35);
+      --fondo-alt: rgba(50,72,112,0.45);
+      --fondo-med: rgba(60,85,130,0.35);
+      --fondo-sub: rgba(70,95,140,0.22);
+      --fondo:     #111a2c;
+      --fondo2:    rgba(60,85,130,0.25);
+    }
+    html[data-tema=oscuro] .card { border-color: rgba(110,150,220,.22); box-shadow: 0 4px 24px rgba(0,0,0,.45); }
+    html[data-tema=oscuro] .modal { border-color: rgba(110,150,220,.3); box-shadow: 0 12px 48px rgba(0,0,0,.6); }
+    html[data-tema=oscuro] input, html[data-tema=oscuro] select, html[data-tema=oscuro] textarea {
+      background-color: #0f1829; color: var(--texto); border-color: var(--borde); }
+    /* Rellenos azul marino: sobre fondo oscuro, un azul más vivo */
+    html[data-tema=oscuro] .btn-pri, html[data-tema=oscuro] .btn-ok, html[data-tema=oscuro] .btn-fichar,
+    html[data-tema=oscuro] .btn-full, html[data-tema=oscuro] .chip.on, html[data-tema=oscuro] .tab.active {
+      background: #3567c0; border-color: #3567c0; color: #fff; }
+    html[data-tema=oscuro] .btn-pri:hover:not(:disabled), html[data-tema=oscuro] .btn-ok:hover:not(:disabled),
+    html[data-tema=oscuro] .btn-fichar:hover:not(:disabled) { background: #2b58a8; border-color: #2b58a8; }
+    html[data-tema=oscuro] .btn-sec:hover:not(:disabled) { border-color: var(--verde); }
+    html[data-tema=oscuro] .btn-peligro, html[data-tema=oscuro] .btn-texto.peligro { color: #ff8a94; }
+    html[data-tema=oscuro] .btn-peligro:hover:not(:disabled) { background: rgba(220,53,69,.18); }
+    html[data-tema=oscuro] .btn-exito { color: #6fdc96; }
+    html[data-tema=oscuro] .btn-exito:hover:not(:disabled) { background: rgba(40,167,69,.18); }
+    html[data-tema=oscuro] .btn-aviso { background: rgba(224,161,0,.16); color: #f5c26b; }
+    /* Fondo azul marino con texto blanco escrito en el propio botón */
+    html[data-tema=oscuro] [style*="background: var(--verde)"], html[data-tema=oscuro] [style*="background-color: var(--verde)"] { background: #3567c0 !important; }
+    /* Colores fijos claros del código → tonos para fondo oscuro */
+    html[data-tema=oscuro] [style*="background: rgb(255, 255, 255)"], html[data-tema=oscuro] [style*="background-color: rgb(255, 255, 255)"],
+    html[data-tema=oscuro] [style*="background: white"] { background: var(--card-bg) !important; }
+    html[data-tema=oscuro] [style*="background: rgb(255, 243, 205)"], html[data-tema=oscuro] [style*="background-color: rgb(255, 243, 205)"] { background: rgba(245,166,35,.14) !important; }
+    html[data-tema=oscuro] [style*="background: rgb(248, 215, 218)"] { background: rgba(220,53,69,.18) !important; }
+    html[data-tema=oscuro] [style*="background: rgb(209, 231, 221)"], html[data-tema=oscuro] [style*="background: rgb(209, 240, 224)"],
+    html[data-tema=oscuro] [style*="background: rgb(230, 244, 234)"], html[data-tema=oscuro] [style*="background: rgb(240, 253, 244)"],
+    html[data-tema=oscuro] [style*="background: rgb(233, 251, 240)"] { background: rgba(40,167,69,.16) !important; }
+    html[data-tema=oscuro] [style*="color: rgb(133, 100, 4)"], html[data-tema=oscuro] [style*="color: rgb(102, 77, 3)"],
+    html[data-tema=oscuro] [style*="color: rgb(184, 134, 11)"], html[data-tema=oscuro] [style*="color: rgb(183, 121, 31)"] { color: #f0c96a !important; }
+    html[data-tema=oscuro] [style*="color: rgb(180, 83, 9)"], html[data-tema=oscuro] [style*="color: rgb(199, 119, 0)"],
+    html[data-tema=oscuro] [style*="color: rgb(217, 119, 6)"] { color: #f5a65b !important; }
+    html[data-tema=oscuro] [style*="color: rgb(21, 87, 36)"], html[data-tema=oscuro] [style*="color: rgb(10, 54, 34)"],
+    html[data-tema=oscuro] [style*="color: rgb(26, 127, 55)"], html[data-tema=oscuro] [style*="color: rgb(11, 122, 85)"] { color: #7ddf9a !important; }
+    html[data-tema=oscuro] [style*="color: rgb(132, 32, 41)"] { color: #ff9aa2 !important; }
+    html[data-tema=oscuro] [style*="color: rgb(111, 66, 193)"] { color: #b69cf0 !important; }
+    html[data-tema=oscuro] [style*="color: rgb(0, 0, 0)"] { color: var(--texto) !important; }
+    html[data-tema=oscuro] .POR, html[data-tema=oscuro] .DEF, html[data-tema=oscuro] .MED, html[data-tema=oscuro] .DEL { filter: saturate(.9) brightness(.92); }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { background: var(--bg-html); }
@@ -22720,6 +22789,21 @@ function App() {
   useEffect(() => { refrescarBadge(); }, [session?.participante_id, federacion?.id]);
 
   const handleLogin  = (user) => cargarPerfil(user);
+  // Tema: auto (sistema) → claro → oscuro. Se guarda en este navegador.
+  const [tema, setTema] = useState(() => { try { return localStorage.getItem('filfa_tema') || 'auto'; } catch { return 'auto'; } });
+  useEffect(() => {
+    const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+    const aplicar = () => document.documentElement.setAttribute('data-tema',
+      tema === 'oscuro' || (tema === 'auto' && mq?.matches) ? 'oscuro' : 'claro');
+    aplicar();
+    try { localStorage.setItem('filfa_tema', tema); } catch {}
+    if (tema !== 'auto' || !mq) return;
+    mq.addEventListener?.('change', aplicar);
+    return () => mq.removeEventListener?.('change', aplicar);
+  }, [tema]);
+  const TEMAS = { auto: ['🌗', 'Tema automático (el del sistema)'], claro: ['☀️', 'Tema claro'], oscuro: ['🌙', 'Tema oscuro'] };
+  const siguienteTema = { auto: 'claro', claro: 'oscuro', oscuro: 'auto' };
+
   const handleLogout = async () => {
     await sb.auth.signOut();
     setSession(null); setAuthUser(null); setFederacion(null);
@@ -22837,6 +22921,10 @@ function App() {
               Federaciones
             </button>
           )}
+          <button className="btn-logout" onClick={() => setTema(t => siguienteTema[t] || 'auto')}
+                  title={`${TEMAS[tema][1]}. Pulsa para cambiar.`} aria-label={`${TEMAS[tema][1]}. Pulsa para cambiar.`}>
+            {TEMAS[tema][0]}
+          </button>
           <button className="btn-logout" onClick={handleLogout}>Salir</button>
         </div>
         </div>
@@ -23163,7 +23251,7 @@ function EvolucionPosicionesChart({ equipos, jornadas, posiciones }) {
                 .filter(p => (p - 1) % skipPos === 0 || p === maxPos)
                 .map(p => (
                   <g key={p}>
-                    <line x1={padL} x2={VBW - padR} y1={yAt(p)} y2={yAt(p)} stroke="#e1e0d9" strokeWidth="1" />
+                    <line x1={padL} x2={VBW - padR} y1={yAt(p)} y2={yAt(p)} stroke="var(--gris)" strokeWidth="1" />
                     <text x={padL - 6} y={yAt(p)} textAnchor="end" dominantBaseline="middle"
                           fontSize="10" fill="var(--texto2)">{p}</text>
                   </g>
@@ -23181,10 +23269,10 @@ function EvolucionPosicionesChart({ equipos, jornadas, posiciones }) {
               {idxHover != null && (
                 <g>
                   <line x1={xAt(idxHover)} x2={xAt(idxHover)} y1={padT} y2={H - padB}
-                        stroke="#c3c2b7" strokeWidth="1" strokeDasharray="3,3" />
+                        stroke="var(--borde)" strokeWidth="1" strokeDasharray="3,3" />
                   {filaHover.map(eq => (
                     <circle key={eq.id} cx={xAt(idxHover)} cy={yAt(eq.pos)} r="4"
-                            fill={eq.color} stroke="#fff" strokeWidth="1.5" />
+                            fill={eq.color} stroke="var(--modal-bg)" strokeWidth="1.5" />
                   ))}
                 </g>
               )}

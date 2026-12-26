@@ -139,6 +139,7 @@
     [data-clic]:focus-visible { outline: 2px solid #4c8dff; outline-offset: -2px; }
     .avisos-flotantes { position: fixed; left: 50%; transform: translateX(-50%); bottom: 1.25rem; z-index: 1900;
                         width: min(440px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: .4rem; pointer-events: none; }
+    .nav-selector select { max-width: 13rem; text-overflow: ellipsis; }
     .nav-selector { display: flex; align-items: center; gap: .5rem;
                     border-left: 1px solid rgba(255,255,255,.3); padding-left: .75rem; margin-left: .25rem; }
     .nav-selector label { font-size: .8rem; opacity: .85; white-space: nowrap; }
@@ -569,6 +570,9 @@ function _escudoFile(equipo) {
 // await pedirTexto(opciones)           → texto o null. opciones: { titulo, texto, valor, boton, maxLength }.
 // Los pinta <Dialogos /> (montado junto a App). Sin él, caen en los del navegador.
 const _dialogos = { set: null };
+// Tipo de aviso a partir del texto (para los mensajes de Admin que antes salían en la pantalla).
+const tipoAvisoTexto = t => /^(✕|error)|error al|error en|no se pudo|no fue posible|no se ha podido|^falta /i.test(t) ? 'error'
+  : /^(aviso|mínimo|jornada inválida|aún no|selecciona|los equipos deben|añade|asigna|no hay|introduce)/i.test(t) ? 'aviso' : 'ok';
 function avisar(texto, tipo) {
   const t = String(texto ?? '');
   const k = tipo || (/^(error|✕)|error al|no se pudo|no fue posible|no se ha podido/i.test(t) ? 'error' : 'aviso');
@@ -1314,12 +1318,7 @@ ${seccionesHtml}
 
   return (
     <div>
-      <div className="tabs" style={{marginBottom:'1rem'}}>
-        <button className={`tab ${subtabPlantilla==='plantilla'?'active':''}`} aria-pressed={subtabPlantilla==='plantilla'}
-                onClick={() => setSubtabPlantilla('plantilla')}>Plantilla</button>
-        <button className={`tab ${subtabPlantilla==='cesiones'?'active':''}`} aria-pressed={subtabPlantilla==='cesiones'}
-                onClick={() => setSubtabPlantilla('cesiones')}>Cesiones</button>
-      </div>
+      {/* Las pestañas Plantilla | Cesiones van en la fila de arriba (App), junto a Alineación. */}
       {subtabPlantilla === 'cesiones' && (
         <Cesiones federacion={federacion} miParticipanteId={participanteId} miNombre={participanteNombre} />
       )}
@@ -5489,7 +5488,7 @@ function AdminPlataforma({ actorNombre }) {
   };
   useEffect(() => { cargar(); }, []);
 
-  const flash = t => { setMsg(t); setTimeout(() => setMsg(''), 3500); };
+  const flash = (t, tipo) => avisar(t, tipo || tipoAvisoTexto(String(t)));   // aviso flotante
 
   // Sugerencias (costosas: comparan todos los nombres), solo al cambiar los datos.
   const sugTeam = useMemo(() => datos ? sugerirEquiposLaLiga(datos.app, datos.cat) : {}, [datos?.app, datos?.cat]);
@@ -10772,7 +10771,7 @@ function AdminEquipos({ participantes, federacion, onParticipantesChange, actorN
   const [divisiones, setDivisiones] = useState([]);
   const [liberarModal, setLiberarModal] = useState(null); // { rowId, nombreJug, row }
 
-  const flash = txt => { setMsg(txt); setTimeout(() => setMsg(''), 3000); };
+  const flash = (txt, tipo) => avisar(txt, tipo || tipoAvisoTexto(String(txt)));   // aviso flotante
 
   useEffect(() => {
     if (!sb || !federacion?.id) return;
@@ -15175,7 +15174,7 @@ function AdminCompeticiones({ federacion, participantes, actorNombre, onFederaci
   const [copiadoJ, setCopiadoJ] = useState(null); // jornada cuyos resultados se acaban de copiar
   const [ptsLocalFase, setPtsLocalFase] = useState(0);
 
-  const flash  = m => { setMsg(m); setTimeout(() => setMsg(''), 3500); };
+  const flash  = (m, tipo) => avisar(m, tipo || tipoAvisoTexto(String(m)));   // aviso flotante
   const nomMap = Object.fromEntries(participantes.map(p => [p.id, p.nombre]));
   const compAct = comps.find(c => c.id === compSel);
   const faseAct = fases.find(f => f.id === faseSel);
@@ -16408,7 +16407,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
     setBusy(true);
     const lg = await leerGruposFase(fg);
     setBusy(false);
-    if (lg.error) { flash(lg.error); return; }
+    if (lg.error) { flash(lg.error, 'error'); return; }
     // Clasificados de cada grupo: en los grupos más pequeños, tantos menos como
     // equipos les falten (4 grupos de 4 y 2 de 3 con n = 3: 3 y 2). Editable por grupo.
     const tamMax = Math.max(...lg.grupos.map(g => g.pids.length));
@@ -16479,7 +16478,7 @@ function AdminEliminatoria({ federacion, fase, compNombre, participantes, nomMap
       const desde = Math.max(2, parseInt(origen.desde) || 2);
       const lg = await leerGruposFase(fo);
       setBusy(false);
-      if (lg.error) { flash(lg.error); return; }
+      if (lg.error) { flash(lg.error, 'error'); return; }
       ids = lg.grupos.flatMap(g => g.pids.slice(desde - 1));
       aviso = `Del ${desde}.º en adelante de cada grupo de ${fo.nombre}: ${ids.length}.${lg.sinTerminar ? ' La fase no ha terminado: la clasificación aún puede cambiar.' : ''}`;
     }
@@ -17317,7 +17316,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
   const [msgCols, setMsgCols]       = useState('');
 
   const nombre = id => participantes.find(p => p.id === id)?.nombre || '?';
-  const flash = (set, t) => { set(t); setTimeout(() => set(''), 3500); };
+  const flash = (set, t, tipo) => avisar(t, tipo || tipoAvisoTexto(String(t)));   // aviso flotante
 
   const cargarDelegados = async () => {
     const { data } = await sb.from('quiniela_delegados').select('id, participante_id').eq('federacion_id', fedId);
@@ -17362,7 +17361,7 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
     if (!sb || !fedId || !federacion?.quiniela_habilitada) { setDatos(null); return; }
     setDatos(undefined);
     const { data, error } = await cargarQuiniela(fedId, jornada);
-    if (error) { setDatos(null); flash(setMsgJ, errorQuiniela(error)); return; }
+    if (error) { setDatos(null); flash(setMsgJ, errorQuiniela(error), 'error'); return; }
     setDatos(data || null);
     if (data) {
       const { data: prs } = await sb.from('quiniela_pronosticos').select('quiniela_partido_id').eq('quiniela_id', data.quiniela.id);
@@ -17407,14 +17406,14 @@ function AdminQuiniela({ federacion, participantes, onFederacionUpdate, actorNom
     if (cambio.tipo && nPron[m.id] &&
         !await confirmar({ titulo: 'Cambiar tipo de partido', boton: 'Cambiar y borrar pronósticos', peligro: true }, `${nPron[m.id]} equipo(s) ya han pronosticado este partido. Al cambiar el tipo se borrarán sus pronósticos de este partido. ¿Continuar?`)) return;
     const { error } = await sb.from('quiniela_partidos').update(cambio).eq('id', m.id);
-    if (error) { flash(setMsgJ, errorQuiniela(error)); return; }
+    if (error) { flash(setMsgJ, errorQuiniela(error), 'error'); return; }
     cargarJornada();
   };
 
   const resolver = async j => {
     setMsgRes('');
     const { data, error } = await sb.rpc('resolver_quiniela', { p_federacion_id: fedId, p_jornada: j });
-    if (error) { flash(setMsgRes, errorQuiniela(error)); return; }
+    if (error) { flash(setMsgRes, errorQuiniela(error), 'error'); return; }
     const textos = {
       resuelta:        `J${j} resuelta y publicada en el Tablón.`,
       ya_resuelta:     `J${j} ya estaba resuelta.`,
@@ -18327,7 +18326,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   const [compAbiertas, setCompAbiertas] = useState(new Set());
   const toggleComp = id => setCompAbiertas(a => { const n = new Set(a); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
-  const flash = (set, t) => { set(t); setTimeout(() => set(''), 3500); };
+  const flash = (set, t, tipo) => avisar(t, tipo || tipoAvisoTexto(String(t)));   // aviso flotante
   const recargar = async () => {
     limpiarCachePalmares(fedId);
     setDatos(await cargarPalmares(fedId, true));
@@ -18354,7 +18353,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     const { error } = await sb.rpc('guardar_palmares_temporada', { p_federacion_id: fedId, p_datos: {
       temporada: nueva.nombre.trim(), records: [],
       competiciones: comps.map((c, i) => compNuevaADatos(principalOk(c) ? c : { ...c, principal: '' }, participantes, i)) } });
-    if (error) { flash(setMsgNueva, errorPalmares(error)); return; }
+    if (error) { flash(setMsgNueva, errorPalmares(error), 'error'); return; }
     publicar(fedId, 'admin', `🏛️ Temporada ${nueva.nombre.trim()} añadida al palmarés.`, actorNombre);
     setNueva({ nombre: '', comps: [compVaciaPalmares()] });
     flash(setMsgNueva, 'Temporada añadida');
@@ -18510,7 +18509,7 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
   const guardarPuntos = async () => {
     const limpio = Object.fromEntries(Object.entries(puntos).filter(([, t]) => Object.keys(t).length));
     const { data, error } = await sb.from('federaciones').update({ palmares_puntos: limpio }).eq('id', fedId).select().single();
-    if (error) { flash(setMsgPuntos, errorPalmares(error)); return; }
+    if (error) { flash(setMsgPuntos, errorPalmares(error), 'error'); return; }
     onFederacionUpdate(data);
     flash(setMsgPuntos, 'Puntos guardados: la clasificación histórica ya los usa');
   };
@@ -23055,8 +23054,10 @@ function App() {
       <RutaCtx.Provider value={{ vista, ruta, navegar: navegarA }}>
         {(vista === 'Alineación' || vista === 'Mi Plantilla') && (
           <div className="subtabs-vista">
-            <button className={`tab ${vista === 'Alineación' ? 'active' : ''}`} aria-pressed={vista === 'Alineación'} onClick={() => navegarA('Alineación')}>📋 Alineación</button>
-            <button className={`tab ${vista === 'Mi Plantilla' ? 'active' : ''}`} aria-pressed={vista === 'Mi Plantilla'} onClick={() => navegarA('Mi Plantilla')}>👕 Plantilla</button>
+            {[['Alineación', [], '📋 Alineación'], ['Mi Plantilla', [], '👕 Plantilla'], ['Mi Plantilla', ['cesiones'], '🔄 Cesiones']].map(([v, rr, t]) => {
+              const on = vista === v && (ruta[0] === 'cesiones') === (rr[0] === 'cesiones');
+              return <button key={t} className={`tab ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => navegarA(v, rr)}>{t}</button>;
+            })}
           </div>
         )}
         {vista === 'Mi Plantilla' && (

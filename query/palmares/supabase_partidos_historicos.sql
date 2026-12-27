@@ -50,6 +50,16 @@ create policy partidos_historicos_admin on partidos_historicos for all to authen
 revoke all on partidos_historicos from anon;
 grant select, insert, update, delete on partidos_historicos to authenticated;
 
+-- Resumen por temporada y competición (lista de la pestaña Partidos sin descargar todas las filas).
+-- security_invoker: respeta el RLS de partidos_historicos (solo miembros de la federación).
+create or replace view partidos_historicos_grupos with (security_invoker = true) as
+  select federacion_id, temporada, competicion, min(tipo) as tipo, count(*)::int as partidos,
+         count(distinct ronda)::int as rondas, bool_or(origen = 'app') as app
+    from partidos_historicos
+   group by federacion_id, temporada, competicion;
+revoke all on partidos_historicos_grupos from anon;
+grant select on partidos_historicos_grupos to authenticated;
+
 -- Equivalencias de nombres del Excel → equipo ({ "gonzalez unt": "<uuid>" | "n:Nombre" }),
 -- para no tener que elegirlas otra vez en la siguiente importación.
 alter table federaciones add column if not exists alias_equipos jsonb not null default '{}'::jsonb;

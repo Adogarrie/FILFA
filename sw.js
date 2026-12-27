@@ -1,4 +1,4 @@
-const CACHE = 'filfa-v109';
+const CACHE = 'filfa-v110';
 const SHELL = ['/index.html', '/'];
 
 // Instalar: pre-cachear el shell de la app

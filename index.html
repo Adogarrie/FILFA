@@ -6805,6 +6805,8 @@ function Equipos({ participantes, miParticipanteId, sesionParticipanteId, jornad
         </div>
       )}
 
+      {equipo && <CaraACara federacion={federacion} participantes={participantes} equipoId={equipoId} miParticipanteId={miParticipanteId} />}
+
       {equipo && <PalmaresEquipo federacion={federacion} participantes={participantes} equipoId={equipoId} />}
 
       {equipo && federacion?.logros_habilitado && (
@@ -18790,7 +18792,7 @@ const ADMIN_SECCIONES = [
   ['inicio',        '🏠 Inicio',        []],
   ['jornada',       '📅 Jornada',       [['pts', 'Pts Jugadores'], ['nojugo', 'No Jugaron'], ['h2h', 'Liga FILFA'], ['quiniela', 'Quiniela']]],
   ['mercado',       '💰 Mercado',       [['pujas', 'Pujas'], ['fichajespend', 'Fich. Pendientes'], ['cesiones', 'Cesiones'], ['jugadores', 'Jugadores']]],
-  ['competiciones', '🏆 Competiciones', [['torneos', 'Torneos'], ['palmares', 'Palmarés']]],
+  ['competiciones', '🏆 Competiciones', [['torneos', 'Torneos'], ['palmares', 'Palmarés'], ['historicos', 'Partidos históricos']]],
   ['liga',          '⚙️ Liga',          [['federacion', 'Mi Federación'], ['equipos', 'Equipos'], ['presupuestos', 'Presupuestos'], ['ajustes', 'Ajustes Generales'], ['cierres', 'Cierres']]],
   ['plataforma',    '🛠️ Plataforma',    []],
 ];
@@ -18848,6 +18850,504 @@ function AdminInicio({ federacion, participantes, onIr }) {
           <div style={{fontSize:'.9rem', color:'#17683a', padding:'.4rem .2rem'}}>✓ Todo al día: no hay pujas, fichajes ni cesiones pendientes.</div>
         )}
       </div>
+    </div>
+  );
+}
+
+// ══ Partidos históricos y Cara a cara (supabase_partidos_historicos.sql) ══
+
+const faltaTablaHistoricos = error => /partidos_historicos|alias_equipos|relation|schema cache/i.test(error?.message || '');
+const ERROR_SIN_HISTORICOS = 'Falta ejecutar query/palmares/supabase_partidos_historicos.sql en Supabase.';
+
+// Emparejar los nombres de un Excel con los equipos ("GONZALEZ UNT." → González United).
+const normEquipoImport = s => normPalmares(s).replace(/[.,\-'’´`"()]/g, ' ').replace(/\s+/g, ' ').trim();
+const PALABRAS_VACIAS_EQUIPO = new Set(['cd', 'fc', 'cf', 'ac', 'sd', 'ud', 'club', 'team', 'the', 'los', 'las', 'el', 'la', 'de', 'del']);
+const tokensEquipo = s => normEquipoImport(s).split(' ').filter(t => t && !PALABRAS_VACIAS_EQUIPO.has(t));
+// "unt" va dentro de "united" (mismas letras en orden, empezando igual).
+const esAbreviatura = (a, b) => { if (!a || a[0] !== b[0] || a.length > b.length) return false; let j = 0; for (const ch of b) if (ch === a[j]) j++; return j === a.length; };
+function distanciaEdicion(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+// Clave del equipo más parecido ({ clave, nombre }[]); null si no hay uno claro.
+function emparejarEquipo(nombre, candidatos) {
+  const n = normEquipoImport(nombre);
+  const exactos = candidatos.filter(c => normEquipoImport(c.nombre) === n);
+  if (exactos.length === 1) return exactos[0].clave;
+  const ta = tokensEquipo(nombre);
+  if (!ta.length) return null;
+  const nota = c => {
+    const tb = tokensEquipo(c.nombre);
+    if (!tb.length) return 0;
+    if (ta.every(t => tb.some(u => esAbreviatura(t, u)))) return 2;
+    if (ta.every(t => tb.some(u => esAbreviatura(t, u) || (t.length >= 5 && distanciaEdicion(t, u) <= 2)))) return 1;   // erratas
+    return 0;
+  };
+  const notas = candidatos.map(c => [c, nota(c)]);
+  const max = Math.max(0, ...notas.map(x => x[1]));
+  if (!max) return null;
+  const top = notas.filter(x => x[1] === max);
+  return top.length === 1 ? top[0][0].clave : null;
+}
+
+// Partidos de una hoja de calendario: bajo cada "JORNADA N" (u "OCTAVOS", "SEMIFINALES"…),
+// las filas "Equipo  2 - 1  Equipo" estén en la columna que estén. "2 (4)" = 2 goles, 4 en la tanda.
+function leerCalendarioExcel(filas) {
+  const esGol = v => v != null && /^\s*\d+(\s*\(\s*\d+\s*\))?\s*$/.test(String(v));
+  const gol = v => { const m = /^\s*(\d+)(?:\s*\(\s*(\d+)\s*\))?/.exec(String(v)); return [Number(m[1]), m[2] != null ? Number(m[2]) : null]; };
+  const RE_RONDA = /^\s*(jornada\s*\d+|j\s*\d+\s*$|dieciseisavos|octavos|cuartos|semifinal|final|ronda\b|fase\b)/i;
+  const cabeceras = [], partidos = [];
+  filas.forEach((f, r) => {
+    f = f || [];
+    f.forEach((v, c) => { if (v != null && RE_RONDA.test(String(v))) cabeceras.push({ r, c, texto: String(v).trim() }); });
+    for (let c = 0; c + 4 < f.length; c++) {
+      const [l, gl, g, gv, v] = f.slice(c, c + 5);
+      if (!l || !v || !esGol(gl) || !esGol(gv) || String(g ?? '').trim() !== '-' || esGol(l) || esGol(v)) continue;
+      let cab = null;
+      for (let k = cabeceras.length - 1; k >= 0; k--) { const h = cabeceras[k]; if (h.r < r && h.c >= c && h.c <= c + 4) { cab = h; break; } }
+      const nj = cab && /^\s*j(?:ornada)?\s*(\d+)/i.exec(cab.texto);
+      const [a, pa] = gol(gl), [b, pb] = gol(gv);
+      partidos.push({ ronda: cab ? (nj ? 'J' + nj[1] : cab.texto) : '', orden: nj ? Number(nj[1]) : cab ? cabeceras.indexOf(cab) + 1 : 0,
+                      local: String(l).trim(), visitante: String(v).trim(), goles_local: a, goles_visitante: b, pen_local: pa, pen_visitante: pb });
+      c += 4;
+    }
+  });
+  return partidos;
+}
+
+// Temporada a partir del nombre del archivo ("CALENDARIO LIGA 24_25" → la del palmarés que acabe en 24/25).
+function temporadaDeArchivo(nombre, temporadas) {
+  const m = /(\d{2})\s*[_\-\/ ]\s*(\d{2})(?!\d)/.exec(nombre);
+  if (!m) return '';
+  const t = temporadas.find(t => t.nombre.replace(/\D/g, '').endsWith(m[1] + m[2]));
+  return t ? t.nombre : `${m[1]}/${m[2]}`;
+}
+const competicionDeHoja = (hoja, nHojas) => /2\s*[ªa]|segunda/i.test(hoja) ? 'Segunda' : /3\s*[ªa]|tercera/i.test(hoja) ? 'Tercera'
+  : /1\s*[ªa]|primera/i.test(hoja) || nHojas > 1 ? 'Primera' : 'Liga FILFA';
+
+function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate }) {
+  const fedId = federacion?.id;
+  const [palmares, setPalmares]     = useState(null);
+  const [existentes, setExistentes] = useState(undefined);   // [{ temporada, competicion, n, app }]
+  const [bloques, setBloques]       = useState([]);          // hojas leídas del Excel
+  const [mapa, setMapa]             = useState({});          // nombre normalizado → id | 'n:Nombre' | ''
+  const [ocupado, setOcupado]       = useState(false);
+  const [errorTabla, setErrorTabla] = useState('');
+
+  const cargarExistentes = async () => {
+    try {
+      const { data: filas, error } = await obtenerTodasLasFilas(() => sb.from('partidos_historicos').select('temporada, competicion, origen').eq('federacion_id', fedId).order('id'));
+      if (error) throw error;
+      const g = {};
+      filas.forEach(f => { const k = f.temporada + '|' + f.competicion; (g[k] = g[k] || { temporada: f.temporada, competicion: f.competicion, n: 0, app: false }).n++; if (f.origen === 'app') g[k].app = true; });
+      setExistentes(Object.values(g).sort((a, b) => b.temporada.localeCompare(a.temporada, 'es', { numeric: true }) || a.competicion.localeCompare(b.competicion, 'es')));
+      setErrorTabla('');
+    } catch (e) { setExistentes([]); setErrorTabla(faltaTablaHistoricos(e) ? ERROR_SIN_HISTORICOS : (e.message || String(e))); }
+  };
+  useEffect(() => {
+    if (!sb || !fedId) return;
+    cargarExistentes();
+    cargarPalmares(fedId).then(d => setPalmares(d?.error ? { temporadas: [], competiciones: [], entradas: [] } : d));
+  }, [fedId]);
+
+  // Equipos a los que se puede asignar un nombre: los de la liga y los que solo están en el palmarés.
+  const candidatos = useMemo(() => {
+    const res = participantes.map(p => ({ clave: p.id, nombre: p.nombre, actual: true }));
+    const vistos = new Set(participantes.map(p => normEquipoImport(p.nombre)));
+    (palmares?.entradas || []).forEach(e => {
+      if (e.participante_id && participantes.some(p => p.id === e.participante_id)) return;
+      const k = normEquipoImport(e.equipo);
+      if (!vistos.has(k)) { vistos.add(k); res.push({ clave: 'n:' + e.equipo.trim(), nombre: e.equipo.trim(), actual: false }); }
+    });
+    return res;
+  }, [participantes, palmares]);
+
+  const leerArchivos = async files => {
+    if (!files?.length) return;
+    if (!window.XLSX) { avisar('La librería de Excel aún no ha cargado. Prueba de nuevo en un momento.', 'error'); return; }
+    const nuevos = [];
+    for (const file of files) {
+      try {
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        const hojas = wb.SheetNames.map(h => ({ hoja: h, partidos: leerCalendarioExcel(XLSX.utils.sheet_to_json(wb.Sheets[h], { header: 1, raw: false, defval: null })) }))
+          .filter(h => h.partidos.length);
+        hojas.forEach(h => nuevos.push({ id: file.name + '|' + h.hoja, archivo: file.name, hoja: h.hoja, partidos: h.partidos, incluir: true,
+          temporada: temporadaDeArchivo(file.name, palmares?.temporadas || []), competicion: competicionDeHoja(h.hoja, hojas.length) }));
+        if (!hojas.length) avisar(`${file.name}: no se ha encontrado ningún partido («Equipo 2 - 1 Equipo» bajo «JORNADA N»).`, 'aviso');
+      } catch (e) { avisar(`${file.name}: no se pudo leer (${e.message || e}).`, 'error'); }
+    }
+    const todos = [...bloques.filter(b => !nuevos.some(n => n.id === b.id)), ...nuevos];
+    setBloques(todos);
+    const alias = federacion?.alias_equipos || {};
+    const m = { ...mapa };
+    todos.forEach(b => b.partidos.forEach(x => [x.local, x.visitante].forEach(nom => {
+      const k = normEquipoImport(nom);
+      if (m[k] !== undefined) return;
+      const a = alias[k];
+      m[k] = a && (a.startsWith('n:') || participantes.some(p => p.id === a)) ? a : (emparejarEquipo(nom, candidatos) || '');
+    })));
+    setMapa(m);
+  };
+
+  const incluidos = bloques.filter(b => b.incluir);
+  const nombresExcel = [...new Map(incluidos.flatMap(b => b.partidos.flatMap(x => [x.local, x.visitante])).map(n => [normEquipoImport(n), n])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], 'es'));
+  const sinEmparejar = nombresExcel.filter(([k]) => !mapa[k]).length;
+  const yaHay = b => existentes?.find(g => g.temporada === b.temporada.trim() && g.competicion === b.competicion.trim());
+  const totalImportar = incluidos.reduce((n, b) => n + b.partidos.length, 0);
+  const setBloque = (id, cambio) => setBloques(bs => bs.map(b => b.id === id ? { ...b, ...cambio } : b));
+
+  const equipoDe = nombre => {
+    const k = mapa[normEquipoImport(nombre)];
+    if (k && !k.startsWith('n:')) { const p = participantes.find(p => p.id === k); if (p) return { nombre: p.nombre, id: p.id }; }
+    return { nombre: k ? k.slice(2) : nombre.trim(), id: null };
+  };
+
+  const importar = async () => {
+    if (incluidos.some(b => !b.temporada.trim() || !b.competicion.trim())) { avisar('Falta la temporada o la competición de alguna hoja.', 'aviso'); return; }
+    const claves = incluidos.map(b => b.temporada.trim() + '|' + b.competicion.trim());
+    if (new Set(claves).size !== claves.length) { avisar('Dos hojas tienen la misma temporada y competición. Cambia una de ellas.', 'aviso'); return; }
+    const reemplazos = incluidos.filter(yaHay);
+    const texto = `Se importarán ${totalImportar} partidos.`
+      + (reemplazos.length ? `\n\nSe sustituirán los que ya había de: ${reemplazos.map(b => `${b.competicion.trim()} ${b.temporada.trim()} (${yaHay(b).n})`).join(', ')}.` : '')
+      + (sinEmparejar ? `\n\n${sinEmparejar} nombre(s) sin emparejar se guardarán tal cual están en el Excel.` : '');
+    if (!await confirmar({ titulo: 'Importar partidos', boton: 'Importar' }, texto)) return;
+    setOcupado(true);
+    try {
+      for (const b of reemplazos) {
+        const { error } = await sb.from('partidos_historicos').delete().eq('federacion_id', fedId).eq('temporada', b.temporada.trim()).eq('competicion', b.competicion.trim());
+        if (error) throw error;
+      }
+      const filas = incluidos.flatMap(b => b.partidos.map(x => {
+        const L = equipoDe(x.local), V = equipoDe(x.visitante);
+        return { federacion_id: fedId, temporada: b.temporada.trim(), competicion: b.competicion.trim(), tipo: 'liga', ronda: x.ronda || null, orden: x.orden || null,
+                 local: L.nombre, visitante: V.nombre, local_id: L.id, visitante_id: V.id, goles_local: x.goles_local, goles_visitante: x.goles_visitante,
+                 pen_local: x.pen_local, pen_visitante: x.pen_visitante, origen: 'importado' };
+      }));
+      for (let i = 0; i < filas.length; i += 500) {
+        const { error } = await sb.from('partidos_historicos').insert(filas.slice(i, i + 500));
+        if (error) throw error;
+      }
+      // Guardar las equivalencias para la próxima vez.
+      const alias = { ...(federacion?.alias_equipos || {}) };
+      nombresExcel.forEach(([k]) => { if (mapa[k]) alias[k] = mapa[k]; });
+      if (JSON.stringify(alias) !== JSON.stringify(federacion?.alias_equipos || {})) {
+        const { data, error } = await sb.from('federaciones').update({ alias_equipos: alias }).eq('id', fedId).select().single();
+        if (!error && data) onFederacionUpdate(data);
+      }
+      limpiarCacheCaraACara();
+      avisar(`${filas.length} partidos importados`, 'ok');
+      setBloques([]); setMapa({});
+      cargarExistentes();
+    } catch (e) {
+      avisar(faltaTablaHistoricos(e) ? ERROR_SIN_HISTORICOS : 'Error al importar: ' + (e.message || e), 'error');
+      cargarExistentes();
+    }
+    setOcupado(false);
+  };
+
+  const borrarGrupo = async g => {
+    if (!await confirmar({ titulo: 'Borrar partidos', boton: 'Borrar', peligro: true },
+      `¿Borrar los ${g.n} partidos de ${g.competicion} ${g.temporada}?${g.app ? '\n\nIncluye partidos copiados de la app al cerrar la temporada: no se pueden volver a generar.' : ''}`)) return;
+    const { error } = await sb.from('partidos_historicos').delete().eq('federacion_id', fedId).eq('temporada', g.temporada).eq('competicion', g.competicion);
+    if (error) { avisar('Error: ' + error.message, 'error'); return; }
+    limpiarCacheCaraACara();
+    avisar('Partidos borrados', 'ok');
+    cargarExistentes();
+  };
+
+  const sugerenciasComp = [...new Set(['Liga FILFA', 'Primera', 'Segunda', ...(palmares?.competiciones || []).filter(c => c.tipo === 'liga').map(c => c.nombre)])];
+  return (
+    <div>
+      <div className="card">
+        <h2 style={{marginBottom:'.4rem'}}>⚔️ Partidos históricos</h2>
+        <p style={{fontSize:'.84rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
+          Partidos de temporadas pasadas para el <strong>Cara a cara</strong> de la vista Equipos. Los de la Liga FILFA se copian aquí solos
+          al cerrar cada temporada (Reiniciar temporada con palmarés); los anteriores se importan desde Excel.
+        </p>
+        {errorTabla && <div className="empty" style={{marginBottom:'.6rem', color:'#c0392b'}}>{errorTabla}</div>}
+        {existentes === undefined ? <Spinner filas={3} /> : existentes.length === 0 ? (
+          !errorTabla && <div className="empty">Todavía no hay partidos guardados.</div>
+        ) : (
+          <table className="tabla-jugadores">
+            <thead><tr><th>Temporada</th><th>Competición</th><th style={{textAlign:'right'}}>Partidos</th><th></th></tr></thead>
+            <tbody>
+              {existentes.map(g => (
+                <tr key={g.temporada + '|' + g.competicion}>
+                  <td>{g.temporada}</td>
+                  <td>{g.competicion}{g.app && <span style={{fontSize:'.72rem', color:'var(--texto2)'}}> · de la app</span>}</td>
+                  <td style={{textAlign:'right', fontVariantNumeric:'tabular-nums'}}>{g.n}</td>
+                  <td style={{textAlign:'right'}}><button onClick={() => borrarGrupo(g)} className="btn-texto peligro" style={{fontSize:'.78rem'}}>Borrar</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="card">
+        <h2 style={{marginBottom:'.4rem'}}>📥 Importar desde Excel</h2>
+        <details style={{fontSize:'.82rem', marginBottom:'.6rem'}}>
+          <summary style={{cursor:'pointer', fontWeight:600}}>Formato</summary>
+          <div style={{color:'var(--texto2)', marginTop:'.35rem', lineHeight:1.5}}>
+            Cada hoja es una competición (por ejemplo «Calendario 1ª» y «Calendario 2ª»). Encima de cada bloque de partidos, una celda
+            «JORNADA 1», «JORNADA 2»…; debajo, una fila por partido con cinco celdas seguidas: <code>LOCAL · 2 · - · 1 · VISITANTE</code>.
+            Da igual en qué columnas estén y cuántos bloques haya por fila. «2 (4)» = 2 goles y 4 en la tanda de penaltis.
+            La temporada se toma del nombre del archivo («… 24_25») y la competición del nombre de la hoja; se pueden cambiar antes de importar.
+            Si ya hay partidos de esa temporada y competición, se sustituyen.
+          </div>
+        </details>
+        <input type="file" accept=".xlsx,.xls" multiple disabled={ocupado || !!errorTabla}
+               onChange={e => { leerArchivos([...e.target.files]); e.target.value = ''; }} />
+
+        {bloques.length > 0 && <>
+          <h3 style={{fontSize:'.9rem', margin:'.9rem 0 .4rem'}}>Hojas encontradas</h3>
+          <datalist id="temporadas-palmares">{(palmares?.temporadas || []).map(t => <option key={t.id} value={t.nombre} />)}</datalist>
+          <datalist id="competiciones-historicas">{sugerenciasComp.map(c => <option key={c} value={c} />)}</datalist>
+          {bloques.map(b => {
+            const ya = yaHay(b);
+            const jornadas = new Set(b.partidos.map(x => x.ronda)).size;
+            return (
+              <div key={b.id} style={{display:'flex', flexWrap:'wrap', gap:'.4rem .7rem', alignItems:'flex-end', padding:'.5rem 0', borderTop:'1px solid var(--gris)', opacity: b.incluir ? 1 : .55}}>
+                <label style={{display:'flex', alignItems:'center', gap:'.35rem', fontSize:'.84rem', flex:'1 1 220px', minWidth:0}}>
+                  <input type="checkbox" checked={b.incluir} onChange={e => setBloque(b.id, { incluir: e.target.checked })} />
+                  <span style={{overflowWrap:'anywhere'}}><strong>{b.hoja}</strong> <span style={{color:'var(--texto2)', fontSize:'.76rem'}}>· {b.archivo} · {b.partidos.length} partidos en {jornadas} jornadas</span></span>
+                </label>
+                <label style={{display:'flex', flexDirection:'column', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>
+                  Temporada
+                  <input list="temporadas-palmares" value={b.temporada} onChange={e => setBloque(b.id, { temporada: e.target.value })} style={{...inpPalmares, width:110}} />
+                </label>
+                <label style={{display:'flex', flexDirection:'column', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>
+                  Competición
+                  <input list="competiciones-historicas" value={b.competicion} onChange={e => setBloque(b.id, { competicion: e.target.value })} style={{...inpPalmares, width:160}} />
+                </label>
+                {ya && b.incluir && <span style={{fontSize:'.74rem', color:'#b9770e', flexBasis:'100%'}}>⚠️ Ya hay {ya.n} partidos de {b.competicion.trim()} {b.temporada.trim()}: se sustituirán.</span>}
+              </div>
+            );
+          })}
+
+          {nombresExcel.length > 0 && <>
+            <h3 style={{fontSize:'.9rem', margin:'.9rem 0 .2rem'}}>Equipos</h3>
+            <p style={{fontSize:'.78rem', color:'var(--texto2)', marginBottom:'.4rem'}}>
+              Revisa a qué equipo corresponde cada nombre del Excel. {sinEmparejar ? `${sinEmparejar} sin emparejar (en ámbar): se guardarán con el nombre del Excel.` : 'Todos emparejados.'}
+              {' '}Las equivalencias se recuerdan para la próxima importación.
+            </p>
+            <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 330px), 1fr))', gap:'.3rem .9rem'}}>
+              {nombresExcel.map(([k, nom]) => (
+                <label key={k} style={{display:'flex', alignItems:'center', gap:'.45rem', fontSize:'.82rem', padding:'.15rem .3rem', borderRadius:6,
+                                       background: mapa[k] ? undefined : 'rgba(243,156,18,.15)'}}>
+                  <span style={{flex:'0 0 42%', minWidth:0, overflowWrap:'anywhere', fontWeight:600}}>{nom}</span>
+                  <select value={mapa[k] || ''} onChange={e => setMapa({ ...mapa, [k]: e.target.value })} style={{...inpPalmares, flex:1, minWidth:0}}>
+                    <option value="">— Guardar como «{nom}»</option>
+                    <optgroup label="En la liga">
+                      {candidatos.filter(c => c.actual).map(c => <option key={c.clave} value={c.clave}>{c.nombre}</option>)}
+                    </optgroup>
+                    {candidatos.some(c => !c.actual) && (
+                      <optgroup label="Ya no están (palmarés)">
+                        {candidatos.filter(c => !c.actual).map(c => <option key={c.clave} value={c.clave}>{c.nombre}</option>)}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+              ))}
+            </div>
+          </>}
+
+          <div style={{display:'flex', gap:'.6rem', justifyContent:'flex-end', marginTop:'.9rem', flexWrap:'wrap'}}>
+            <button className="btn btn-sec btn-sm" disabled={ocupado} onClick={() => { setBloques([]); setMapa({}); }}>Descartar</button>
+            <button className="btn btn-pri btn-sm" disabled={ocupado || !totalImportar} onClick={importar}>
+              {ocupado ? 'Importando…' : `Importar ${totalImportar} partidos`}
+            </button>
+          </div>
+        </>}
+      </div>
+    </div>
+  );
+}
+
+// ── Cara a cara (vista Equipos) ──
+// Junta los partidos guardados (partidos_historicos), los de la Liga FILFA de
+// esta temporada (h2h_partidos) y los de los torneos de la app. Solo se
+// consulta al elegir el rival; queda en caché unos minutos.
+const _caraCache = {};
+const limpiarCacheCaraACara = () => { Object.keys(_caraCache).forEach(k => delete _caraCache[k]); };
+// "2024/25", "24/25", "24_25" → 2024 (para ordenar); sin número, al final.
+const anioTemporada = t => { const m = /(\d{2,4})/.exec(t || ''); if (!m) return 99999; const n = Number(m[1]); return n < 100 ? 2000 + n : n; };
+const temporadaDeFecha = f => { const d = new Date(f); const y = d.getFullYear() - (d.getMonth() < 7 ? 1 : 0); return `${String(y).slice(2)}/${String(y + 1).slice(2)}`; };
+
+async function cargarCaraACara(federacion, a, b) {
+  const clave = `${federacion.id}|${[a, b].sort().join('|')}`;
+  const c = _caraCache[clave];
+  if (c && Date.now() - c.t < 5 * 60 * 1000) return c.promesa;
+  const par = (l, v) => `and(${l}.eq.${a},${v}.eq.${b}),and(${l}.eq.${b},${v}.eq.${a})`;
+  const promesa = (async () => {
+    const [hist, liga, tor] = await Promise.all([
+      sb.from('partidos_historicos').select('temporada, competicion, tipo, ronda, orden, local_id, visitante_id, goles_local, goles_visitante, pen_local, pen_visitante, pts_local, pts_visitante')
+        .eq('federacion_id', federacion.id).or(par('local_id', 'visitante_id')),
+      federacion.h2h_habilitado
+        ? sb.from('h2h_partidos').select('*').eq('federacion_id', federacion.id).or(par('local_id', 'visitante_id')).not('pts_local', 'is', null)
+        : Promise.resolve({ data: [] }),
+      sb.from('partidos_competicion').select('*').eq('federacion_id', federacion.id).or(par('participante_local_id', 'participante_visitante_id')).not('goles_local', 'is', null),
+    ]);
+    const partidos = [];
+    (hist.error ? [] : hist.data || []).forEach(m => partidos.push({
+      temporada: m.temporada, competicion: m.competicion, tipo: m.tipo, ronda: m.ronda || '', orden: m.orden || 0, local: m.local_id,
+      gl: m.goles_local, gv: m.goles_visitante, pl: m.pen_local, pv: m.pen_visitante, fl: m.pts_local, fv: m.pts_visitante }));
+    let divs = {};
+    const ligaFilas = liga.error ? [] : liga.data || [];
+    if (ligaFilas.some(m => m.division_id)) {
+      const { data } = await sb.from('divisiones').select('id, nombre').in('id', [...new Set(ligaFilas.map(m => m.division_id).filter(Boolean))]);
+      divs = Object.fromEntries((data || []).map(d => [d.id, d.nombre]));
+    }
+    ligaFilas.forEach(m => partidos.push({
+      temporada: 'Actual', competicion: divs[m.division_id] || 'Liga FILFA', tipo: 'liga', ronda: 'J' + m.jornada, orden: m.jornada, local: m.local_id,
+      gl: Math.round(Number(m.pts_local)), gv: Math.round(Number(m.pts_visitante)), fl: m.fantasy_local, fv: m.fantasy_visitante }));
+    const torFilas = tor.error ? [] : tor.data || [];
+    if (torFilas.length) {
+      const { data: fases } = await sb.from('fases_competicion').select('id, nombre, competicion_id').in('id', [...new Set(torFilas.map(m => m.fase_id))]);
+      const { data: comps } = await sb.from('competiciones').select('id, nombre, created_at').in('id', [...new Set((fases || []).map(f => f.competicion_id))]);
+      const faseDe = Object.fromEntries((fases || []).map(f => [f.id, f]));
+      const compDe = Object.fromEntries((comps || []).map(c => [c.id, c]));
+      const actual = temporadaDeFecha(new Date());
+      torFilas.forEach(m => {
+        const f = faseDe[m.fase_id], co = f && compDe[f.competicion_id];
+        const temp = co ? temporadaDeFecha(co.created_at) : actual;
+        partidos.push({
+          temporada: temp === actual ? 'Actual' : temp, competicion: co?.nombre || 'Torneo', tipo: 'torneo',
+          ronda: m.nombre || (f?.nombre ? `${f.nombre}${m.ronda ? ' · R' + m.ronda : ''}` : (m.ronda ? 'R' + m.ronda : '')), orden: m.ronda || 0,
+          local: m.participante_local_id, gl: m.goles_local, gv: m.goles_visitante, pl: m.penaltis_local, pv: m.penaltis_visitante,
+          fl: m.fantasy_local, fv: m.fantasy_visitante, fecha: co?.created_at });
+      });
+    }
+    return { partidos, sinTabla: !!hist.error && faltaTablaHistoricos(hist.error) };
+  })().catch(e => { delete _caraCache[clave]; throw e; });
+  _caraCache[clave] = { t: Date.now(), promesa };
+  return promesa;
+}
+
+function CaraACara({ federacion, participantes, equipoId, miParticipanteId }) {
+  const [ruta, setRuta] = useRuta('Equipos');
+  const rivales = participantes.filter(p => p.id !== equipoId);
+  const rival = ruta[1] === 'vs' && rivales.some(p => p.id === ruta[2]) ? ruta[2] : '';
+  const setRival = id => setRuta(id ? [equipoId, 'vs', id] : [equipoId], true);
+  const [datos, setDatos] = useState(null);
+  const [verTodos, setVerTodos] = useState(false);
+  useEffect(() => {
+    setDatos(null); setVerTodos(false);
+    if (!rival || !sb || !federacion?.id) return;
+    let vivo = true;
+    cargarCaraACara(federacion, equipoId, rival)
+      .then(d => { if (vivo) setDatos(d); })
+      .catch(e => { if (vivo) setDatos({ error: e.message || String(e) }); });
+    return () => { vivo = false; };
+  }, [equipoId, rival, federacion?.id]);
+
+  const nombre = id => participantes.find(p => p.id === id)?.nombre || '';
+  const A = nombre(equipoId), B = nombre(rival);
+  // Desde el punto de vista del equipo que se está viendo (A).
+  const ps = (datos?.partidos || []).map(m => {
+    const esLocal = m.local === equipoId;
+    const ga = esLocal ? m.gl : m.gv, gb = esLocal ? m.gv : m.gl;
+    const pa = esLocal ? m.pl : m.pv, pb = esLocal ? m.pv : m.pl;
+    const res = ga > gb ? 'V' : ga < gb ? 'D' : 'E';
+    const penGana = res === 'E' && pa != null && pb != null && pa !== pb ? (pa > pb ? 'A' : 'B') : null;
+    return { ...m, esLocal, ga, gb, pa, pb, res, penGana, fa: esLocal ? m.fl : m.fv, fb: esLocal ? m.fv : m.fl, anio: m.temporada === 'Actual' ? 99998 : anioTemporada(m.temporada) };
+  }).filter(m => m.ga != null && m.gb != null)
+    .sort((x, y) => y.anio - x.anio || (y.fecha || '').localeCompare(x.fecha || '') || (x.tipo === 'liga') - (y.tipo === 'liga') || y.orden - x.orden);
+  const cuenta = k => ps.filter(m => m.res === k).length;
+  const v = cuenta('V'), e = cuenta('E'), d = cuenta('D');
+  const golesA = ps.reduce((s, m) => s + m.ga, 0), golesB = ps.reduce((s, m) => s + m.gb, 0);
+  const conPts = ps.filter(m => m.fa != null && m.fb != null);
+  const mediaA = conPts.length ? conPts.reduce((s, m) => s + Number(m.fa), 0) / conPts.length : null;
+  const mediaB = conPts.length ? conPts.reduce((s, m) => s + Number(m.fb), 0) / conPts.length : null;
+  const mayor = quien => {
+    const l = ps.filter(m => quien === 'A' ? m.ga > m.gb : m.gb > m.ga);
+    return l.length ? l.reduce((x, m) => Math.abs(m.ga - m.gb) > Math.abs(x.ga - x.gb) || (Math.abs(m.ga - m.gb) === Math.abs(x.ga - x.gb) && Math.max(m.ga, m.gb) > Math.max(x.ga, x.gb)) ? m : x) : null;
+  };
+  const racha = (() => { if (!ps.length) return null; const k = ps[0].res; let n = 0; for (const m of ps) { if (m.res !== k) break; n++; } return { k, n }; })();
+  const porTipo = [['liga', '⚽ Liga'], ['torneo', '🏆 Torneos'], ['otra', '🎖️ Otras']].map(([t, l]) => {
+    const x = ps.filter(m => m.tipo === t);
+    return x.length ? { l, n: x.length, v: x.filter(m => m.res === 'V').length, e: x.filter(m => m.res === 'E').length, d: x.filter(m => m.res === 'D').length } : null;
+  }).filter(Boolean);
+  const etiquetaComp = c => c === 'Primera' || c === 'Segunda' || c === 'Tercera' ? `Liga FILFA · ${c}` : c;
+  const marcador = m => `${m.esLocal ? m.ga : m.gb} - ${m.esLocal ? m.gb : m.ga}${m.pa != null && m.pb != null ? ` (${m.esLocal ? m.pa : m.pb}-${m.esLocal ? m.pb : m.pa} pen.)` : ''}`;
+  const COLOR = { V: '#2f9e55', E: '#8a94a6', D: '#c0392b' };
+  const insignia = k => <span aria-label={{ V: 'Victoria', E: 'Empate', D: 'Derrota' }[k]}
+    style={{display:'inline-block', width:20, textAlign:'center', borderRadius:4, fontSize:'.7rem', fontWeight:800, color:'#fff', background: COLOR[k], flexShrink:0}}>{k}</span>;
+  const lista = verTodos ? ps : ps.slice(0, 12);
+  const temporadasLista = [...new Set(lista.map(m => m.temporada))];
+  const desc = m => `${m.temporada === 'Actual' ? 'Esta temporada' : m.temporada} · ${etiquetaComp(m.competicion)}${m.ronda ? ' · ' + m.ronda : ''}`;
+
+  return (
+    <div className="card">
+      <div style={{display:'flex', alignItems:'center', gap:'.5rem', flexWrap:'wrap', marginBottom: rival ? '.7rem' : 0}}>
+        <h2 style={{marginBottom:0}}>⚔️ Cara a cara</h2>
+        <select value={rival} onChange={ev => setRival(ev.target.value)} aria-label="Rival" style={{...inpPalmares, marginLeft:'auto', maxWidth:'100%'}}>
+          <option value="">Elige un rival…</option>
+          {rivales.map(p => <option key={p.id} value={p.id}>{p.nombre}{p.id === miParticipanteId ? ' (tu equipo)' : ''}</option>)}
+        </select>
+        {!rival && miParticipanteId && miParticipanteId !== equipoId && participantes.some(p => p.id === miParticipanteId) && (
+          <button className="btn btn-sec btn-sm" onClick={() => setRival(miParticipanteId)}>Contra mi equipo</button>
+        )}
+      </div>
+      {rival && datos === null && <Spinner filas={3} />}
+      {rival && datos?.error && <div className="empty">No se pudo cargar: {datos.error}</div>}
+      {rival && datos && !datos.error && (ps.length === 0 ? (
+        <div className="empty">{A} y {B} no se han enfrentado todavía{datos.sinTabla ? ' (sin contar temporadas pasadas: el admin aún no ha activado los partidos históricos)' : ''}.</div>
+      ) : <>
+        {/* Balance */}
+        <div style={{display:'grid', gridTemplateColumns:'1fr auto 1fr', alignItems:'center', gap:'.4rem', textAlign:'center', marginBottom:'.4rem'}}>
+          <div style={{fontWeight:800, overflowWrap:'anywhere'}}>{A}</div>
+          <div style={{fontSize:'.74rem', color:'var(--texto2)'}}>{ps.length} partido{ps.length === 1 ? '' : 's'}</div>
+          <div style={{fontWeight:800, overflowWrap:'anywhere'}}>{B}</div>
+          <div><span style={{fontSize:'1.8rem', fontWeight:800, color: COLOR.V, fontVariantNumeric:'tabular-nums'}}>{v}</span><div style={{fontSize:'.72rem', color:'var(--texto2)'}}>victorias</div></div>
+          <div><span style={{fontSize:'1.4rem', fontWeight:700, color: COLOR.E, fontVariantNumeric:'tabular-nums'}}>{e}</span><div style={{fontSize:'.72rem', color:'var(--texto2)'}}>empates</div></div>
+          <div><span style={{fontSize:'1.8rem', fontWeight:800, color: COLOR.D, fontVariantNumeric:'tabular-nums'}}>{d}</span><div style={{fontSize:'.72rem', color:'var(--texto2)'}}>victorias</div></div>
+        </div>
+        <div aria-hidden="true" style={{display:'flex', height:8, borderRadius:4, overflow:'hidden', gap:2, marginBottom:'.7rem'}}>
+          {v > 0 && <div style={{flex:v, background: COLOR.V}} />}
+          {e > 0 && <div style={{flex:e, background: COLOR.E}} />}
+          {d > 0 && <div style={{flex:d, background: COLOR.D}} />}
+        </div>
+        <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 170px), 1fr))', gap:'.4rem .9rem', fontSize:'.8rem', marginBottom:'.7rem'}}>
+          <div>⚽ Goles: <strong>{golesA} - {golesB}</strong></div>
+          {mediaA != null && <div title={`Media en los ${conPts.length} partidos con puntos guardados`}>📊 Puntos medios: <strong>{fmtNumPalmares(mediaA)} - {fmtNumPalmares(mediaB)}</strong></div>}
+          {racha && racha.n > 1 && <div>{racha.k === 'E' ? '🤝' : '🔥'} Racha: <strong>{racha.n} {racha.k === 'V' ? `victorias de ${A}` : racha.k === 'D' ? `victorias de ${B}` : 'empates'}</strong></div>}
+          {porTipo.length > 1 && porTipo.map(t => <div key={t.l}>{t.l}: <strong>{t.v}-{t.e}-{t.d}</strong> <span style={{color:'var(--texto2)'}}>({t.n})</span></div>)}
+          {[['A', A], ['B', B]].map(([q, n]) => { const m = mayor(q); return m && (
+            <div key={q} style={{overflowWrap:'anywhere'}}>💥 Mayor victoria de {n}: <strong>{q === 'A' ? `${m.ga}-${m.gb}` : `${m.gb}-${m.ga}`}</strong> <span style={{color:'var(--texto2)'}}>({desc(m)})</span></div>
+          ); })}
+        </div>
+        {/* Partidos */}
+        {temporadasLista.map(t => (
+          <div key={t} style={{marginBottom:'.4rem'}}>
+            <div style={{fontSize:'.76rem', fontWeight:700, color:'var(--texto2)', margin:'.3rem 0 .15rem'}}>{t === 'Actual' ? 'Esta temporada' : `Temporada ${t}`}</div>
+            {lista.filter(m => m.temporada === t).map((m, i) => (
+              <div key={i} style={{display:'flex', alignItems:'center', gap:'.5rem', fontSize:'.82rem', padding:'.2rem 0', borderTop:'1px solid var(--gris)'}}>
+                {insignia(m.res)}
+                <span style={{flex:'0 1 46%', minWidth:0, color:'var(--texto2)', fontSize:'.76rem', overflowWrap:'anywhere'}}>
+                  {m.tipo === 'torneo' ? '🏆' : '⚽'} {etiquetaComp(m.competicion)}{m.ronda ? ` · ${m.ronda}` : ''}
+                </span>
+                <span style={{flex:1, minWidth:0, textAlign:'right', overflowWrap:'anywhere'}}>
+                  <span style={{fontWeight: m.esLocal ? 700 : 400}}>{m.esLocal ? A : B}</span>
+                  {' '}<strong style={{fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>{marcador(m)}</strong>{' '}
+                  <span style={{fontWeight: m.esLocal ? 400 : 700}}>{m.esLocal ? B : A}</span>
+                  {m.fa != null && m.fb != null && <span style={{display:'block', fontSize:'.7rem', color:'var(--texto2)'}}>
+                    {fmtNumPalmares(m.esLocal ? m.fa : m.fb)} - {fmtNumPalmares(m.esLocal ? m.fb : m.fa)} pts</span>}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+        {ps.length > 12 && (
+          <button onClick={() => setVerTodos(!verTodos)} className="btn-texto" style={{fontSize:'.8rem'}}>
+            {verTodos ? 'Ver menos' : `Ver los ${ps.length} partidos`}
+          </button>
+        )}
+      </>)}
     </div>
   );
 }
@@ -18915,6 +19415,7 @@ function AdminPanel({ participantes, federacion, onFederacionUpdate, onParticipa
       {pest === 'jugadores'    && <AdminJugadores {...props} esAdminPlataforma={esAdminPlataforma} />}
       {pest === 'torneos'      && <AdminCompeticiones {...props} onFederacionUpdate={onFederacionUpdate} />}
       {pest === 'palmares'     && <AdminPalmares {...props} onFederacionUpdate={onFederacionUpdate} />}
+      {pest === 'historicos'   && <AdminPartidosHistoricos {...props} onFederacionUpdate={onFederacionUpdate} />}
       {pest === 'federacion'   && <AdminFederacion {...props} onFederacionUpdate={onFederacionUpdate} onParticipantesChange={onParticipantesChange} isModerador={isModerador} />}
       {pest === 'equipos'      && <AdminEquipos {...props} onParticipantesChange={onParticipantesChange} />}
       {pest === 'presupuestos' && <AdminPresupuestos {...props} />}

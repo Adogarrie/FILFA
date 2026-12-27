@@ -21935,6 +21935,255 @@ function RecordsPalmares({ records, temporadas }) {
   });
 }
 
+// ── Comparar dos equipos (Clasificación histórica → ⚔️ Comparar) ──
+// Respeta el filtro: compara solo las competiciones y temporadas elegidas.
+function CompararPalmares({ resumen, miParticipanteId }) {
+  const porDefecto = () => {
+    const mio = resumen.find(eq => eq.participante_id && eq.participante_id === miParticipanteId);
+    const a = (mio || resumen[0]).clave;
+    return [a, resumen.find(eq => eq.clave !== a)?.clave || a];
+  };
+  const [sel, setSel] = useState(porDefecto);
+  const [conMenores, setConMenores] = useState(false);   // contar los títulos menores como títulos
+  const existe = k => resumen.some(eq => eq.clave === k);
+  const [ka, kb] = existe(sel[0]) && existe(sel[1]) ? sel : porDefecto();
+  const ia = resumen.findIndex(eq => eq.clave === ka), ib = resumen.findIndex(eq => eq.clave === kb);
+  const A = resumen[ia], B = resumen[ib];
+  const mayores = eq => eq.entradas.filter(e => conMenores || !esMenorPalmares(e.comp));
+  const datosEq = (eq, i) => ({
+    puesto: i + 1, puntos: eq.puntos, titulos: eq.titulos + (conMenores ? eq.menores : 0), menores: eq.menores,
+    subs: mayores(eq).filter(e => e.puesto === 2 || (e.comp.tipo === 'torneo' && e.puesto === PUESTO_EXACTO + 2)).length,
+    temps: eq.nTemporadas, media: eq.puntos / (eq.nTemporadas || 1),
+  });
+  const da = datosEq(A, ia), db = datosEq(B, ib);
+  const filas = [
+    ['Puesto histórico', 'puesto', true, v => `${v}º`],
+    ['Puntos', 'puntos', false, fmtNumPalmares],
+    ['🏆 Títulos', 'titulos', false, v => v],
+    ['🥈 Subcampeonatos', 'subs', false, v => v],
+    ...(conMenores ? [] : [['🎖️ Logros menores', 'menores', false, v => v]]),
+    ['Temporadas', 'temps', false, v => v],
+    ['Media por temporada', 'media', false, fmtNumPalmares],
+  ];
+  // Por competición: títulos y mejor resultado de cada uno.
+  const claves = new Map();
+  [...A.entradas, ...B.entradas].forEach(e => { const k = clavePalmares(e.comp); if (!claves.has(k)) claves.set(k, e.comp); });
+  const tipos = Object.keys(PALMARES_TIPOS);
+  const porComp = [...claves.entries()]
+    .sort(([, a], [, b]) => tipos.indexOf(a.tipo) - tipos.indexOf(b.tipo) || esConsolacionPalmares(a) - esConsolacionPalmares(b) || a.nombre.localeCompare(b.nombre, 'es'))
+    .map(([k, c]) => {
+      const de = eq => {
+        const es = eq.entradas.filter(e => clavePalmares(e.comp) === k);
+        if (!es.length) return null;
+        const mejor = es.reduce((m, e) => rangoPuesto(e.comp, e.puesto) < rangoPuesto(m.comp, m.puesto) ? e : m);
+        return { tit: es.filter(e => e.puesto === 1).length, mejor, rango: rangoPuesto(mejor.comp, mejor.puesto), n: es.length };
+      };
+      return { k, c, a: de(A), b: de(B) };
+    });
+  // Cara a cara: en cada competición que jugaron los dos, quién quedó por delante.
+  const deB = new Map(B.entradas.map(e => [e.competicion_id, e]));
+  let delanteA = 0, delanteB = 0, iguales = 0;
+  A.entradas.forEach(e => {
+    const o = deB.get(e.competicion_id);
+    if (!o) return;
+    const ra = rangoPuesto(e.comp, e.puesto), rb = rangoPuesto(o.comp, o.puesto);
+    if (ra < rb) delanteA++; else if (rb < ra) delanteB++; else iguales++;
+  });
+  const compartidas = delanteA + delanteB + iguales;
+  const num = { textAlign:'center', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
+  const mejorEstilo = (va, vb, menor) => va === vb ? [{}, {}] : ((menor ? va < vb : va > vb)
+    ? [{ fontWeight:800, color:'#2f9e55' }, {}] : [{}, { fontWeight:800, color:'#2f9e55' }]);
+  const selector = (k, i) => (
+    <select value={k} onChange={e => setSel(i === 0 ? [e.target.value, kb] : [ka, e.target.value])} aria-label={i === 0 ? 'Primer equipo' : 'Segundo equipo'}
+            style={{...inpPalmares, width:'100%', fontWeight:700}}>
+      {resumen.map((eq, j) => <option key={eq.clave} value={eq.clave}>{j + 1}º · {eq.nombre}{eq.participante_id ? '' : ' †'}</option>)}
+    </select>
+  );
+  const celdaComp = x => !x ? <span style={{color:'var(--texto2)'}}>—</span> : (
+    <span>
+      {x.tit > 0 ? <strong>🏆×{x.tit}</strong> : <>{medallaPuesto(x.mejor.puesto, x.mejor.comp)} {etiquetaPuesto(x.mejor.comp, x.mejor.puesto)}</>}
+      <span style={{fontSize:'.7rem', color:'var(--texto2)'}}> · {x.n} temp.</span>
+    </span>
+  );
+  return (
+    <div>
+      <div style={{display:'grid', gridTemplateColumns:'minmax(0,1fr) auto minmax(0,1fr)', gap:'.5rem', alignItems:'center', marginBottom:'.7rem'}}>
+        {selector(ka, 0)}
+        <button onClick={() => setSel([kb, ka])} className="btn btn-sec btn-xs" aria-label="Intercambiar equipos" title="Intercambiar">⇄</button>
+        {selector(kb, 1)}
+      </div>
+      <div style={{marginBottom:'.6rem'}}>
+        <button className={`chip chip-xs${conMenores ? ' on' : ''}`} aria-pressed={conMenores} onClick={() => setConMenores(!conMenores)}
+                title="Consolaciones, divisiones inferiores y competiciones marcadas como menores">
+          {conMenores ? '✓ ' : ''}🎖️ Contar los títulos menores como títulos
+        </button>
+      </div>
+      {ka === kb && <div className="empty" style={{marginBottom:'.6rem'}}>Elige dos equipos distintos.</div>}
+      <div style={{overflowX:'auto'}}>
+        <table className="tabla-jugadores" style={{tableLayout:'fixed', width:'100%'}}>
+          <thead><tr><th style={{...num, width:'36%'}}>{A.nombre}</th><th style={{width:'28%', textAlign:'center'}}></th><th style={{...num, width:'36%'}}>{B.nombre}</th></tr></thead>
+          <tbody>
+            {filas.map(([t, k, menor, f]) => {
+              const [ea, eb] = mejorEstilo(da[k], db[k], menor);
+              return (
+                <tr key={k}>
+                  <td style={{...num, ...ea}}>{f(da[k])}</td>
+                  <td style={{textAlign:'center', fontSize:'.76rem', color:'var(--texto2)'}}>{t}</td>
+                  <td style={{...num, ...eb}}>{f(db[k])}</td>
+                </tr>
+              );
+            })}
+            {compartidas > 0 && (
+              <tr>
+                <td style={{...num, ...mejorEstilo(delanteA, delanteB)[0]}}>{delanteA}</td>
+                <td style={{textAlign:'center', fontSize:'.76rem', color:'var(--texto2)'}} title="Competiciones que jugaron los dos: veces que cada uno quedó por delante">
+                  ⚔️ Por delante del otro<br /><span style={{fontSize:'.68rem'}}>en {compartidas} compartida{compartidas === 1 ? '' : 's'}{iguales ? ` · ${iguales} igual` : ''}</span>
+                </td>
+                <td style={{...num, ...mejorEstilo(delanteA, delanteB)[1]}}>{delanteB}</td>
+              </tr>
+            )}
+            {porComp.length > 0 && (
+              <tr><td colSpan={3} style={{fontWeight:700, fontSize:'.82rem', paddingTop:'.7rem', background:'var(--fondo-sub)'}}>Por competición · títulos o mejor resultado</td></tr>
+            )}
+            {porComp.map(({ k, c, a, b }) => {
+              const [ea, eb] = a && b ? mejorEstilo(a.tit * 100 - a.rango, b.tit * 100 - b.rango) : [{}, {}];
+              return (
+                <tr key={k}>
+                  <td style={{...num, fontSize:'.8rem', ...ea}}>{celdaComp(a)}</td>
+                  <td style={{textAlign:'center', fontSize:'.76rem', color:'var(--texto2)', overflowWrap:'anywhere'}}>
+                    {esConsolacionPalmares(c) ? '🩹' : PALMARES_ICONO[c.tipo]} {c.tipo === 'fantasy' || c.tipo === 'quiniela' ? PALMARES_TIPOS[c.tipo] : c.nombre}
+                  </td>
+                  <td style={{...num, fontSize:'.8rem', ...eb}}>{celdaComp(b)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ── Rachas y curiosidades (pestaña Récords) ──
+// Se calculan con todo el palmarés. "Título" = 1º de una competición que no es menor.
+function curiosidadesPalmares(resumen, datos, opc = { menores: false, semis: true }) {
+  const cron = [...datos.temporadas].reverse();                     // de la más antigua a la más reciente
+  const idx = Object.fromEntries(cron.map((t, i) => [t.id, i]));
+  const cuenta = e => opc.menores || !esMenorPalmares(e.comp);
+  const esTitulo = e => e.puesto === 1 && cuenta(e);
+  const esSub = e => cuenta(e) && (e.puesto === 2 || (e.comp.tipo === 'torneo' && e.puesto === PUESTO_EXACTO + 2));
+  // Ediciones de cada competición, en orden.
+  const ediciones = {};
+  datos.competiciones.forEach(c => { if (idx[c.temporada_id] != null) (ediciones[clavePalmares(c)] = ediciones[clavePalmares(c)] || []).push(c); });
+  Object.values(ediciones).forEach(l => l.sort((a, b) => idx[a.temporada_id] - idx[b.temporada_id]));
+  const rango = (i, j) => i === j ? cron[i].nombre : `${cron[i].nombre} – ${cron[j].nombre}`;
+  const porEquipo = resumen.map(eq => {
+    const conTitulo = new Set(eq.entradas.filter(esTitulo).map(e => idx[e.comp.temporada_id]));
+    const jugadas = [...new Set(eq.entradas.map(e => idx[e.comp.temporada_id]))].sort((a, b) => a - b);
+    // Temporadas seguidas con al menos un título
+    let racha = { n: 0 }, cur = 0;
+    cron.forEach((_, i) => { cur = conTitulo.has(i) ? cur + 1 : 0; if (cur > racha.n) racha = { n: cur, det: rango(i - cur + 1, i) }; });
+    // Más temporadas jugadas seguidas sin título (en curso si llega a la última que jugó)
+    let sequia = { n: 0 }; cur = 0;
+    jugadas.forEach((i, k) => {
+      cur = conTitulo.has(i) ? 0 : cur + 1;
+      if (cur > sequia.n) sequia = { n: cur, det: rango(jugadas[k - cur + 1], i) + (k === jugadas.length - 1 ? ' · en curso' : '') };
+    });
+    // Misma competición ganada en ediciones seguidas
+    const ganadas = new Set(eq.entradas.filter(esTitulo).map(e => e.competicion_id));
+    let mismaComp = { n: 0 };
+    Object.values(ediciones).forEach(l => {
+      let c = 0;
+      l.forEach((comp, k) => {
+        c = ganadas.has(comp.id) ? c + 1 : 0;
+        if (c > mismaComp.n) mismaComp = { n: c, det: `${comp.tipo === 'fantasy' || comp.tipo === 'quiniela' ? PALMARES_TIPOS[comp.tipo] : comp.nombre} · ${rango(idx[l[k - c + 1].temporada_id], idx[comp.temporada_id])}` };
+      });
+    });
+    return { eq, racha, sequia, mismaComp,
+             subs: { n: eq.entradas.filter(esSub).length },
+             distintas: { n: new Set(eq.entradas.filter(esTitulo).map(e => clavePalmares(e.comp))).size },
+             podios: { n: eq.entradas.filter(e => cuenta(e) && (rangoPuesto(e.comp, e.puesto) <= 3 || (opc.semis && e.comp.tipo === 'torneo' && e.puesto === 3))).length } };
+  });
+  const lider = (k, icono, titulo, unidad) => {
+    const max = Math.max(0, ...porEquipo.map(x => x[k].n));
+    if (!max) return null;
+    const top = porEquipo.filter(x => x[k].n === max);
+    return { k, icono, titulo, valor: max, unidad, equipos: top.map(x => x.eq), det: top.length === 1 ? top[0][k].det : null };
+  };
+  const primeros = Object.values(ediciones).map(l => {
+    const c = l.find(c => datos.entradas.some(e => e.competicion_id === c.id && e.puesto === 1));
+    return c && { comp: c, temporada: cron[idx[c.temporada_id]].nombre,
+                  equipos: datos.entradas.filter(e => e.competicion_id === c.id && e.puesto === 1).map(e => e.equipo) };
+  }).filter(Boolean).sort((a, b) => Object.keys(PALMARES_TIPOS).indexOf(a.comp.tipo) - Object.keys(PALMARES_TIPOS).indexOf(b.comp.tipo)
+                                     || a.comp.nombre.localeCompare(b.comp.nombre, 'es'));
+  return {
+    tarjetas: [
+      lider('racha', '🔥', 'Más temporadas seguidas con título', 'temp.'),
+      lider('mismaComp', '🔁', 'Misma competición ganada seguida', 'veces'),
+      lider('distintas', '🧩', 'Más competiciones distintas ganadas', 'comp.'),
+      lider('podios', '🏅', 'Más podios', 'podios'),
+      lider('subs', '🥈', 'Eterno segundo: más subcampeonatos', 'veces'),
+      lider('sequia', '🏜️', 'Más temporadas seguidas sin título', 'temp.'),
+    ].filter(Boolean),
+    primeros,
+  };
+}
+
+function CuriosidadesPalmares({ cur, opc, onOpc, miParticipanteId }) {
+  if (!cur.tarjetas.length && !cur.primeros.length) return null;
+  const interruptor = (k, txt, titulo) => (
+    <button className={`chip chip-xs${opc[k] ? ' on' : ''}`} aria-pressed={!!opc[k]} title={titulo}
+            onClick={() => onOpc({ ...opc, [k]: !opc[k] })}>{opc[k] ? '✓ ' : ''}{txt}</button>
+  );
+  return (
+    <div style={{marginBottom:'1.1rem'}}>
+      <h2 style={{marginBottom:'.3rem'}}>Rachas y curiosidades</h2>
+      <div style={{display:'flex', flexWrap:'wrap', gap:'.4rem', alignItems:'center', marginBottom:'.4rem'}}>
+        <span style={{fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>Contar:</span>
+        {interruptor('menores', '🎖️ Títulos menores', 'Consolaciones, divisiones inferiores y competiciones marcadas como menores')}
+        {interruptor('semis', '🥉 Semifinales como podio', 'En los torneos, llegar a semifinales cuenta como podio')}
+      </div>
+      <p style={{fontSize:'.76rem', color:'var(--texto2)', marginBottom:'.55rem'}}>
+        Con todo el palmarés. Título = 1.º puesto{opc.menores ? ' de cualquier competición, también las menores' : ' de una competición que no es menor'};
+        podio = quedar entre los tres primeros{opc.semis ? ' (en los torneos, llegar a semifinales)' : ' (en los torneos, solo campeón, subcampeón y 3.er puesto)'}.
+      </p>
+      <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 210px), 1fr))', gap:'.55rem'}}>
+        {cur.tarjetas.map(t => (
+          <div key={t.k} style={{border:'1.5px solid var(--gris)', borderRadius:10, padding:'.55rem .7rem', background:'var(--fondo-sub)'}}>
+            <div style={{fontSize:'.76rem', color:'var(--texto2)', fontWeight:600}}>{t.icono} {t.titulo}</div>
+            <div style={{display:'flex', alignItems:'baseline', gap:'.35rem', margin:'.15rem 0'}}>
+              <span style={{fontSize:'1.45rem', fontWeight:800, fontVariantNumeric:'tabular-nums'}}>{t.valor}</span>
+              <span style={{fontSize:'.74rem', color:'var(--texto2)'}}>{t.unidad}</span>
+            </div>
+            <div style={{fontSize:'.84rem', overflowWrap:'anywhere'}}>
+              {t.equipos.map((eq, i) => (
+                <span key={eq.clave} style={{fontWeight: eq.participante_id && eq.participante_id === miParticipanteId ? 800 : 600}}>
+                  {i > 0 ? (i === t.equipos.length - 1 ? ' y ' : ', ') : ''}{eq.nombre}
+                </span>
+              ))}
+            </div>
+            {t.det && <div style={{fontSize:'.72rem', color:'var(--texto2)', marginTop:'.1rem'}}>{t.det}</div>}
+          </div>
+        ))}
+      </div>
+      {cur.primeros.length > 0 && (
+        <details style={{marginTop:'.7rem'}}>
+          <summary style={{cursor:'pointer', fontWeight:700, fontSize:'.86rem'}}>🌱 Primer campeón de cada competición</summary>
+          <div style={{marginTop:'.4rem'}}>
+            {cur.primeros.map(p => (
+              <div key={clavePalmares(p.comp)} style={{display:'flex', gap:'.5rem', fontSize:'.82rem', padding:'.18rem 0', borderTop:'1px solid var(--gris)'}}>
+                <span style={{flex:1, minWidth:0}}>{esConsolacionPalmares(p.comp) ? '🩹' : PALMARES_ICONO[p.comp.tipo]} {p.comp.tipo === 'fantasy' || p.comp.tipo === 'quiniela' ? PALMARES_TIPOS[p.comp.tipo] : p.comp.nombre}</span>
+                <strong style={{overflowWrap:'anywhere'}}>{p.equipos.join(' y ')}</strong>
+                <span style={{color:'var(--texto2)', fontSize:'.75rem', whiteSpace:'nowrap'}}>{p.temporada}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta, onVistaRuta }) {
   const datos = usePalmares(federacion?.id);
   const [vistaLocal, setVistaLocal] = useState('temporadas');
@@ -21948,7 +22197,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const filtroActivo = !!(filtro.c || filtro.d || filtro.h);
   const setFiltro = f => setRutaSub([...sinFiltroPalmares(rutaSub), ...tokensFiltroPalmares(f)], true);
   const irPalmares = (v, f) => onVistaRuta ? setRutaPal([v, ...tokensFiltroPalmares(f)]) : (setVistaLocal(v), setRutaSub(tokensFiltroPalmares(f)));
-  const modoHist = vista === 'historica' ? (rutaSub.find(x => x === 'mapa' || x === 'evolucion') || 'tabla') : 'tabla';
+  const modoHist = vista === 'historica' ? (rutaSub.find(x => x === 'mapa' || x === 'evolucion' || x === 'comparar') || 'tabla') : 'tabla';
   const setModoHist = m => setRutaSub([...(m === 'tabla' ? [] : [m]), ...tokensFiltroPalmares(filtro)]);
   const [cuadroAbierto, setCuadroAbierto] = useState(true);
   const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);   // tabla o mapa (clasificación histórica)
@@ -21958,6 +22207,10 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const datosF = useMemo(() => datos?.temporadas ? filtrarPalmares(datos, filtro) : datos, [datos, claveFiltro]);
   const resumen = useMemo(() => datosF?.temporadas ? resumenPalmares(datosF, federacion, participantes) : [],
                           [datosF, federacion?.palmares_puntos, participantes]);
+  const [opcCur, setOpcCur] = useState({ menores: false, semis: true });   // qué cuenta en Rachas y curiosidades
+  const curiosidades = useMemo(() => vista === 'records' && datos?.temporadas
+    ? curiosidadesPalmares(resumenPalmares(datos, federacion, participantes), datos, opcCur) : null,
+    [vista, datos, federacion?.palmares_puntos, participantes, opcCur]);
 
   if (datos === undefined) return <Spinner tipo="pagina" />;
   if (datos.error) return <div className="card"><div className="empty">{errorPalmares(datos.error)}</div></div>;
@@ -22057,6 +22310,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
 
       {vista === 'records' && (
         <div className="card">
+          {curiosidades && <CuriosidadesPalmares cur={curiosidades} opc={opcCur} onOpc={setOpcCur} miParticipanteId={miParticipanteId} />}
           <h2 style={{marginBottom:'.6rem'}}>Récords históricos</h2>
           {datos.records.length === 0
             ? <div className="empty">No hay récords registrados.</div>
@@ -22069,7 +22323,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           <div style={{display:'flex', alignItems:'center', gap:'.6rem', flexWrap:'wrap', marginBottom:'.4rem'}}>
             <h2 style={{marginBottom:0}}>Clasificación histórica</h2>
             <div style={{marginLeft:'auto', display:'inline-flex', border:'1.5px solid var(--borde)', borderRadius:8, overflow:'hidden'}}>
-              {[['tabla', '☰ Tabla'], ['mapa', '▦ Mapa'], ['evolucion', '📈 Evolución']].map(([k, t]) => (
+              {[['tabla', '☰ Tabla'], ['mapa', '▦ Mapa'], ['evolucion', '📈 Evolución'], ['comparar', '⚔️ Comparar']].map(([k, t]) => (
                 <button key={k} onClick={() => setModoHist(k)} aria-pressed={modoHist === k}
                         style={{border:'none', padding:'.25rem .7rem', fontSize:'.8rem', fontWeight:600, cursor:'pointer', fontFamily:'inherit',
                                 background: modoHist === k ? 'var(--borde)' : 'transparent', color: modoHist === k ? '#fff' : 'var(--texto)'}}>{t}</button>
@@ -22080,7 +22334,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
             {filtroActivo ? 'Suma de los puntos de las temporadas y competiciones del filtro según el puesto en cada una.'
                           : 'Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.'}
-            {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : modoHist === 'mapa' ? ' Cada columna es una temporada.' : ''}
+            {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : modoHist === 'mapa' ? ' Cada columna es una temporada.'
+              : modoHist === 'comparar' ? ' Elige dos equipos para ver sus palmarés lado a lado.' : ''}
           </p>
           {modoHist === 'tabla' && (
             <div style={{display:'flex', gap:'.9rem', flexWrap:'wrap', fontSize:'.76rem', color:'var(--texto2)', marginBottom:'.5rem'}}>
@@ -22091,7 +22346,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           )}
           {sinPuntos && <div className="empty" style={{marginBottom:'.6rem'}}>El admin todavía no ha asignado puntos a los puestos del palmarés.</div>}
           {resumen.length === 0 && filtroActivo && <div className="empty" style={{marginBottom:'.6rem'}}>Ningún resultado con este filtro.</div>}
-          {campeonesFiltro && campeonesFiltro.some(x => x.eqs.length) && (
+          {campeonesFiltro && modoHist !== 'comparar' && campeonesFiltro.some(x => x.eqs.length) && (
             <details open style={{marginBottom:'.7rem'}}>
               <summary style={{cursor:'pointer', fontWeight:700, fontSize:'.88rem'}}>🏅 Campeones</summary>
               <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(190px, 1fr))', gap:'.15rem .9rem', marginTop:'.4rem', fontSize:'.8rem'}}>
@@ -22106,6 +22361,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           )}
           {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datosF.temporadas} miParticipanteId={miParticipanteId} />}
           {modoHist === 'evolucion' && <EvolucionPalmares resumen={resumen} temporadas={datosF.temporadas} miParticipanteId={miParticipanteId} />}
+          {modoHist === 'comparar' && resumen.length > 0 && <CompararPalmares resumen={resumen} miParticipanteId={miParticipanteId} />}
           {modoHist === 'tabla' && <div style={{overflowX:'auto'}}>
             <table className="tabla-jugadores">
               <thead>

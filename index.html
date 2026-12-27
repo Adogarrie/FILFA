@@ -21878,7 +21878,7 @@ function CabeceraPlegable({ abierta, onToggle, children, grande }) {
 }
 
 // Una competición de una temporada: plegada muestra el campeón; desplegada, la clasificación completa.
-function CompeticionPalmares({ comp, entradas, miParticipanteId, principal }) {
+function CompeticionPalmares({ comp, entradas, miParticipanteId, principal, onHistorial }) {
   const [abierta, setAbierta] = useState(false);
   const orden = [...entradas].sort((a, b) => rangoPuesto(comp, a.puesto) - rangoPuesto(comp, b.puesto) || a.equipo.localeCompare(b.equipo, 'es'));
   const campeones = orden.filter(e => e.puesto === 1).map(e => e.equipo).join(' y ');
@@ -21896,6 +21896,11 @@ function CompeticionPalmares({ comp, entradas, miParticipanteId, principal }) {
         <div style={{padding:'0 0 .6rem 1.4rem'}}>
           {orden.map(e => <FilaPalmares key={e.id} e={e} comp={comp} miParticipanteId={miParticipanteId} />)}
           {orden.length === 0 && <p style={{fontSize:'.82rem', color:'var(--texto2)'}}>Sin equipos registrados.</p>}
+          {onHistorial && (
+            <button onClick={onHistorial} className="btn-texto" style={{fontSize:'.78rem', marginTop:'.3rem'}}>
+              📜 Historial de {comp.tipo === 'fantasy' || comp.tipo === 'quiniela' ? PALMARES_TIPOS[comp.tipo] : comp.nombre}: campeones y máximos ganadores
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -21935,15 +21940,24 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const [vistaLocal, setVistaLocal] = useState('temporadas');
   const vista = onVistaRuta ? (['temporadas', 'vitrina', 'records', 'historica'].includes(vistaRuta) ? vistaRuta : 'temporadas') : vistaLocal;
   const setVista = v => onVistaRuta ? onVistaRuta(v) : setVistaLocal(v);
-  const [rutaHist, setRutaHist] = useRuta('Competiciones', ['palmares', 'historica']);   // …/historica/mapa
-  const modoHist = ['mapa', 'evolucion'].includes(rutaHist[0]) ? rutaHist[0] : 'tabla';
-  const setModoHist = m => setRutaHist(m === 'tabla' ? [] : [m]);
+  // Ruta de la subpestaña: modo de la histórica y filtros (…/historica/mapa/c=torneo:copa filfa/d=2019-20/h=…).
+  const [rutaSub, setRutaSub] = useRuta('Competiciones', ['palmares', vista]);
+  const [, setRutaPal] = useRuta('Competiciones', ['palmares']);
+  const conFiltro = vista === 'vitrina' || vista === 'historica';
+  const filtro = conFiltro ? leerFiltroPalmares(rutaSub) : FILTRO_PALMARES_VACIO;
+  const filtroActivo = !!(filtro.c || filtro.d || filtro.h);
+  const setFiltro = f => setRutaSub([...sinFiltroPalmares(rutaSub), ...tokensFiltroPalmares(f)], true);
+  const irPalmares = (v, f) => onVistaRuta ? setRutaPal([v, ...tokensFiltroPalmares(f)]) : (setVistaLocal(v), setRutaSub(tokensFiltroPalmares(f)));
+  const modoHist = vista === 'historica' ? (rutaSub.find(x => x === 'mapa' || x === 'evolucion') || 'tabla') : 'tabla';
+  const setModoHist = m => setRutaSub([...(m === 'tabla' ? [] : [m]), ...tokensFiltroPalmares(filtro)]);
   const [cuadroAbierto, setCuadroAbierto] = useState(true);
   const colores = useMemo(() => datos?.competiciones ? coloresPalmares(datos.competiciones) : {}, [datos]);   // tabla o mapa (clasificación histórica)
   const [abierto, setAbierto] = useState(null);
   const [tempAbiertas, setTempAbiertas] = useState(null); // null = solo la más reciente
-  const resumen = useMemo(() => datos?.temporadas ? resumenPalmares(datos, federacion, participantes) : [],
-                          [datos, federacion?.palmares_puntos, participantes]);
+  const claveFiltro = [filtro.c, filtro.d, filtro.h].join('|');
+  const datosF = useMemo(() => datos?.temporadas ? filtrarPalmares(datos, filtro) : datos, [datos, claveFiltro]);
+  const resumen = useMemo(() => datosF?.temporadas ? resumenPalmares(datosF, federacion, participantes) : [],
+                          [datosF, federacion?.palmares_puntos, participantes]);
 
   if (datos === undefined) return <Spinner tipo="pagina" />;
   if (datos.error) return <div className="card"><div className="empty">{errorPalmares(datos.error)}</div></div>;
@@ -21961,11 +21975,18 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
   const nombreComp = id => datos.competiciones.find(c => c.id === id)?.nombre;
   const entradasDe = cid => datos.entradas.filter(e => e.competicion_id === cid);
   const subtab = (k, t) => (
-    <button className={`tab ${vista === k ? 'active' : ''}`} aria-pressed={vista === k} onClick={() => setVista(k)}>{t}</button>
+    <button className={`tab ${vista === k ? 'active' : ''}`} aria-pressed={vista === k}
+            onClick={() => conFiltro && (k === 'vitrina' || k === 'historica') ? irPalmares(k, filtro) : setVista(k)}>{t}</button>
   );
   const num = { textAlign:'right', fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap' };
   const clavesUsadas = [...new Map(datos.competiciones.map(c => [clavePalmares(c), c])).values()];
-  const sinPuntos = resumen.every(eq => eq.puntos === 0);
+  const sinPuntos = resumen.length > 0 && resumen.every(eq => eq.puntos === 0);
+  const barraFiltro = <FiltroPalmares datos={datos} filtro={filtro} onFiltro={setFiltro} />;
+  // Filtro de una sola competición: su lista de campeones, de la más reciente a la más antigua.
+  const campeonesFiltro = filtro.c && filtro.c !== 'titulos' && filtro.c !== 'torneos'
+    ? datosF.temporadas.map(t => ({ t, eqs: datosF.competiciones.filter(c => c.temporada_id === t.id)
+        .flatMap(c => datosF.entradas.filter(e => e.competicion_id === c.id && e.puesto === 1).map(e => e.equipo)) }))
+    : null;
 
   return (
     <div>
@@ -22007,7 +22028,8 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
             </CabeceraPlegable>
             {abierta && (
               <div style={{marginTop:'.6rem'}}>
-                {comps.map(c => <CompeticionPalmares key={c.id} comp={c} entradas={entradasDe(c.id)} miParticipanteId={miParticipanteId} principal={nombreComp(c.principal_id)} />)}
+                {comps.map(c => <CompeticionPalmares key={c.id} comp={c} entradas={entradasDe(c.id)} miParticipanteId={miParticipanteId} principal={nombreComp(c.principal_id)}
+                                                     onHistorial={() => irPalmares('historica', { ...FILTRO_PALMARES_VACIO, c: clavePalmares(c) })} />)}
                 {comps.length === 0 && <p style={{fontSize:'.84rem', color:'var(--texto2)'}}>Sin competiciones registradas.</p>}
                 {rs.length > 0 && (
                   <details style={{borderTop:'1px solid var(--gris)', paddingTop:'.35rem'}}>
@@ -22024,7 +22046,9 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
       {vista === 'vitrina' && (
         <div className="card">
           <h2 style={{marginBottom:'.6rem'}}>Vitrina de títulos</h2>
-          {resumen.filter(eq => eq.titulos > 0 || eq.menores > 0).length === 0 && <div className="empty">Aún no hay títulos registrados.</div>}
+          {barraFiltro}
+          {resumen.filter(eq => eq.titulos > 0 || eq.menores > 0).length === 0 &&
+            <div className="empty">{filtroActivo ? 'No hay títulos con este filtro.' : 'Aún no hay títulos registrados.'}</div>}
           {[...resumen].filter(eq => eq.titulos > 0 || eq.menores > 0)
             .sort((a, b) => b.titulos - a.titulos || b.puntos - a.puntos || a.nombre.localeCompare(b.nombre, 'es'))
             .map(eq => <VitrinaTitulos key={eq.clave} eq={eq} destacado={eq.participante_id === miParticipanteId} />)}
@@ -22052,8 +22076,10 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
               ))}
             </div>
           </div>
+          {barraFiltro}
           <p style={{fontSize:'.8rem', color:'var(--texto2)', marginBottom:'.6rem'}}>
-            Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.
+            {filtroActivo ? 'Suma de los puntos de las temporadas y competiciones del filtro según el puesto en cada una.'
+                          : 'Suma de los puntos de todas las temporadas del palmarés según el puesto en cada competición.'}
             {modoHist === 'tabla' ? ' Pulsa un equipo para ver su desglose.' : modoHist === 'mapa' ? ' Cada columna es una temporada.' : ''}
           </p>
           {modoHist === 'tabla' && (
@@ -22064,8 +22090,22 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
             </div>
           )}
           {sinPuntos && <div className="empty" style={{marginBottom:'.6rem'}}>El admin todavía no ha asignado puntos a los puestos del palmarés.</div>}
-          {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
-          {modoHist === 'evolucion' && <EvolucionPalmares resumen={resumen} temporadas={datos.temporadas} miParticipanteId={miParticipanteId} />}
+          {resumen.length === 0 && filtroActivo && <div className="empty" style={{marginBottom:'.6rem'}}>Ningún resultado con este filtro.</div>}
+          {campeonesFiltro && campeonesFiltro.some(x => x.eqs.length) && (
+            <details open style={{marginBottom:'.7rem'}}>
+              <summary style={{cursor:'pointer', fontWeight:700, fontSize:'.88rem'}}>🏅 Campeones</summary>
+              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(190px, 1fr))', gap:'.15rem .9rem', marginTop:'.4rem', fontSize:'.8rem'}}>
+                {campeonesFiltro.map(({ t, eqs }) => (
+                  <div key={t.id} style={{display:'flex', gap:'.45rem'}}>
+                    <span style={{color:'var(--texto2)', minWidth:58, fontVariantNumeric:'tabular-nums'}}>{t.nombre}</span>
+                    <span style={{fontWeight: eqs.length ? 600 : 400, color: eqs.length ? 'var(--texto)' : 'var(--texto2)'}}>{eqs.length ? eqs.join(' y ') : '—'}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+          {modoHist === 'mapa' && <MapaPalmares resumen={resumen} temporadas={datosF.temporadas} miParticipanteId={miParticipanteId} />}
+          {modoHist === 'evolucion' && <EvolucionPalmares resumen={resumen} temporadas={datosF.temporadas} miParticipanteId={miParticipanteId} />}
           {modoHist === 'tabla' && <div style={{overflowX:'auto'}}>
             <table className="tabla-jugadores">
               <thead>
@@ -22094,7 +22134,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
                       {abierto === eq.clave && (
                         <tr><td colSpan={6} style={{background:'var(--fondo-sub)'}}>
                           <div style={{background:'var(--modal-bg)', borderRadius:8, padding:'.3rem .5rem', marginBottom:'.4rem', position:'sticky', left:0, maxWidth:'min(640px, calc(100vw - 4.5rem))'}}>
-                            <GraficoEquipoPalmares eq={eq} temporadas={datos.temporadas} colores={colores} />
+                            <GraficoEquipoPalmares eq={eq} temporadas={datosF.temporadas} colores={colores} />
                           </div>
                           {eq.entradas.map(e => (
                             <div key={e.id} style={{display:'flex', gap:'.5rem', fontSize:'.8rem', padding:'.12rem 0'}}>
@@ -22132,6 +22172,89 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           </details>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Filtro del palmarés (Vitrina y Clasificación histórica) ──
+// c: '' (todas) | 'titulos' (sin las menores) | 'torneos' | clave de una competición (clavePalmares)
+// d / h: nombre de la temporada desde / hasta ('' = la primera / la última).
+const FILTRO_PALMARES_VACIO = { c: '', d: '', h: '' };
+const leerFiltroPalmares = ruta => {
+  const f = { ...FILTRO_PALMARES_VACIO };
+  ruta.forEach(x => { const m = /^([cdh])=(.*)$/.exec(x); if (m) f[m[1]] = m[2]; });
+  return f;
+};
+const tokensFiltroPalmares = f => ['c', 'd', 'h'].filter(k => f[k]).map(k => `${k}=${f[k]}`);
+const sinFiltroPalmares = ruta => ruta.filter(x => !/^[cdh]=/.test(x));
+function filtrarPalmares(datos, f) {
+  if (!f.c && !f.d && !f.h) return datos;
+  const n = datos.temporadas.length;          // ordenadas de la más reciente a la más antigua
+  let iD = f.d ? datos.temporadas.findIndex(t => t.nombre === f.d) : n - 1;
+  let iH = f.h ? datos.temporadas.findIndex(t => t.nombre === f.h) : 0;
+  if (iD < 0) iD = n - 1;
+  if (iH < 0) iH = 0;
+  if (iD < iH) [iD, iH] = [iH, iD];
+  let temporadas = datos.temporadas.slice(iH, iD + 1);
+  const tIds = new Set(temporadas.map(t => t.id));
+  const okComp = f.c === 'titulos' ? c => !esMenorPalmares(c)
+    : f.c === 'torneos' ? c => c.tipo === 'torneo'
+    : f.c ? c => clavePalmares(c) === f.c : () => true;
+  const competiciones = datos.competiciones.filter(c => tIds.has(c.temporada_id) && okComp(c));
+  if (f.c) temporadas = temporadas.filter(t => competiciones.some(c => c.temporada_id === t.id));
+  const cIds = new Set(competiciones.map(c => c.id));
+  return { ...datos, temporadas, competiciones, entradas: datos.entradas.filter(e => cIds.has(e.competicion_id)),
+           records: datos.records.filter(r => tIds.has(r.temporada_id)) };
+}
+
+function FiltroPalmares({ datos, filtro, onFiltro }) {
+  const ordenT = Object.fromEntries(datos.temporadas.map((t, i) => [t.id, i]));
+  const unicas = new Map();   // clave → competición más reciente con esa clave (su nombre actual)
+  [...datos.competiciones].sort((a, b) => ordenT[a.temporada_id] - ordenT[b.temporada_id])
+    .forEach(c => { const k = clavePalmares(c); if (!unicas.has(k)) unicas.set(k, c); });
+  const tipos = Object.keys(PALMARES_TIPOS);
+  const opciones = [...unicas.entries()].sort(([, a], [, b]) =>
+    tipos.indexOf(a.tipo) - tipos.indexOf(b.tipo) || esConsolacionPalmares(a) - esConsolacionPalmares(b) || a.nombre.localeCompare(b.nombre, 'es'));
+  const cron = [...datos.temporadas].reverse();   // de la más antigua a la más reciente
+  const activo = !!(filtro.c || filtro.d || filtro.h);
+  const lbl = { display:'flex', flexDirection:'column', gap:'.15rem', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600, minWidth:0 };
+  const sel = { ...inpPalmares, maxWidth:'100%' };
+  return (
+    <div role="group" aria-label="Filtrar el palmarés"
+         style={{display:'flex', flexWrap:'wrap', gap:'.5rem .7rem', alignItems:'flex-end', marginBottom:'.7rem', padding:'.5rem .6rem',
+                 border:'1px solid var(--gris)', borderRadius:8, background: activo ? 'var(--fondo-sub)' : undefined}}>
+      <label style={{...lbl, flex:'1 1 200px'}}>
+        Competición
+        <select value={filtro.c} onChange={e => onFiltro({ ...filtro, c: e.target.value })} style={sel}>
+          <option value="">Todas</option>
+          <option value="titulos">🏆 Solo las que dan título</option>
+          <option value="torneos">🏆 Solo torneos</option>
+          <optgroup label="Una competición">
+            {opciones.map(([k, c]) => (
+              <option key={k} value={k}>
+                {esConsolacionPalmares(c) ? '🩹' : PALMARES_ICONO[c.tipo]} {c.tipo === 'fantasy' || c.tipo === 'quiniela' ? PALMARES_TIPOS[c.tipo] : c.nombre}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+      </label>
+      {cron.length > 1 && <>
+        <label style={lbl}>
+          Desde
+          <select value={filtro.d} onChange={e => onFiltro({ ...filtro, d: e.target.value })} style={sel}>
+            <option value="">La primera</option>
+            {cron.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
+          </select>
+        </label>
+        <label style={lbl}>
+          Hasta
+          <select value={filtro.h} onChange={e => onFiltro({ ...filtro, h: e.target.value })} style={sel}>
+            <option value="">La última</option>
+            {cron.map(t => <option key={t.id} value={t.nombre}>{t.nombre}</option>)}
+          </select>
+        </label>
+      </>}
+      {activo && <button onClick={() => onFiltro(FILTRO_PALMARES_VACIO)} className="btn-texto" style={{fontSize:'.8rem', marginBottom:'.3rem'}}>✕ Quitar filtro</button>}
     </div>
   );
 }

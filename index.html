@@ -19450,6 +19450,169 @@ function clasificacionHistorica(ps, jEnd, federacion, nombreDe) {
   return ordenarConDesempate(filas, ms, criterios, jEnd);
 }
 
+// Estadísticas de una temporada y competición a partir de sus partidos.
+// Devuelve secciones de tarjetas: { titulo, tarjetas: [{ k, icono, titulo, valor, unidad, equipos: [{ nombre, pid }], det, ronda, modo }] }.
+// ronda/modo: a dónde lleva pulsar la tarjeta (jornada en Partidos o en Clasificación).
+function estadisticasTemporada(ps, federacion, nombreDe) {
+  const clave = (id, nom) => id || 'n:' + normEquipoImport(nom);
+  const jugados = ps.filter(m => m.goles_local != null && m.goles_visitante != null)
+    .map(m => ({ ...m, kl: clave(m.local_id, m.local), kv: clave(m.visitante_id, m.visitante), gl: Number(m.goles_local), gv: Number(m.goles_visitante), o: m.orden || 0 }))
+    .sort((a, b) => a.o - b.o || a.id - b.id);
+  if (!jugados.length) return [];
+  const eqs = {};
+  jugados.forEach(m => [[m.kl, m.local_id, m.local], [m.kv, m.visitante_id, m.visitante]].forEach(([k, id, nom]) => {
+    if (!eqs[k]) eqs[k] = { k, pid: id || null, nombre: nombreDe(id, nom), res: [], ptsL: 0, ptsV: 0, pjL: 0, pjV: 0 };
+  }));
+  const eqDe = k => ({ nombre: eqs[k].nombre, pid: eqs[k].pid });
+  const rondaDe = o => jugados.find(m => m.o === o)?.ronda || '';
+  const jNombre = o => { const rn = rondaDe(o); return /^J\d+$/.test(rn) ? rn : rn || `J${o}`; };
+  const marcador = m => `${eqs[m.kl].nombre} ${m.gl}-${m.gv} ${eqs[m.kv].nombre}`;
+  jugados.forEach(m => {
+    const rl = m.gl > m.gv ? 'V' : m.gl < m.gv ? 'D' : 'E', rv = rl === 'V' ? 'D' : rl === 'D' ? 'V' : 'E';
+    eqs[m.kl].res.push({ r: rl, o: m.o }); eqs[m.kv].res.push({ r: rv, o: m.o });
+    eqs[m.kl].pjL++; eqs[m.kv].pjV++;
+    eqs[m.kl].ptsL += rl === 'V' ? 3 : rl === 'E' ? 1 : 0; eqs[m.kv].ptsV += rv === 'V' ? 3 : rv === 'E' ? 1 : 0;
+  });
+  // Líder de una lista [{ k, v, ... }]: todos los empatados en el mejor valor.
+  const tarjeta = (k, icono, titulo, lista, { menor = false, unidad = '', det, ronda, modo, min = 1 } = {}) => {
+    const vals = lista.filter(x => x.v != null);
+    if (!vals.length) return null;
+    const best = menor ? Math.min(...vals.map(x => x.v)) : Math.max(...vals.map(x => x.v));
+    if (!menor && best < min) return null;
+    const top = vals.filter(x => x.v === best);
+    return { k, icono, titulo, valor: best, unidad, equipos: top.map(x => x.eq).filter(Boolean),
+             det: det ? det(top) : (top.length === 1 ? top[0].det : null), ronda: top.length === 1 ? (ronda ?? top[0].ronda) : ronda, modo };
+  };
+
+  // ── Partidos ──
+  const masGoles = jugados.map(m => ({ v: m.gl + m.gv, det: `${jNombre(m.o)} · ${marcador(m)}`, ronda: rondaDe(m.o), m }));
+  const goleadas = jugados.filter(m => m.gl !== m.gv).map(m => ({ v: Math.abs(m.gl - m.gv), det: `${jNombre(m.o)} · ${marcador(m)}`, ronda: rondaDe(m.o),
+                                                                   eq: eqDe(m.gl > m.gv ? m.kl : m.kv), m }));
+  // Entre goleadas igual de amplias, la de más goles.
+  const maxDif = Math.max(0, ...goleadas.map(x => x.v));
+  const goleadaTop = goleadas.filter(x => x.v === maxDif).sort((a, b) => (b.m.gl + b.m.gv) - (a.m.gl + a.m.gv));
+  const empates = jugados.filter(m => m.gl === m.gv).length, ceros = jugados.filter(m => m.gl === 0 && m.gv === 0).length;
+  const totalGoles = jugados.reduce((n, m) => n + m.gl + m.gv, 0);
+  const victLocal = jugados.filter(m => m.gl > m.gv).length, victVisit = jugados.filter(m => m.gl < m.gv).length;
+  const secPartidos = [
+    tarjeta('masgoles', '⚽', 'Partido con más goles', masGoles, { unidad: 'goles', modo: 'partidos',
+      det: top => top.length === 1 ? top[0].det : `${top.length} partidos`, ronda: masGoles.filter(x => x.v === Math.max(...masGoles.map(y => y.v)))[0]?.ronda }),
+    maxDif > 0 ? { k: 'goleada', icono: '💥', titulo: 'Mayor goleada', valor: `${Math.max(goleadaTop[0].m.gl, goleadaTop[0].m.gv)}-${Math.min(goleadaTop[0].m.gl, goleadaTop[0].m.gv)}`,
+      unidad: '', equipos: [goleadaTop[0].eq], det: goleadaTop[0].det + (goleadaTop.length > 1 ? ` (y ${goleadaTop.length - 1} más por ${maxDif})` : ''),
+      ronda: goleadaTop[0].ronda, modo: 'partidos' } : null,
+    { k: 'mediagoles', icono: '📈', titulo: 'Goles por partido', valor: fmtNumPalmares(totalGoles / jugados.length), unidad: 'de media',
+      det: `${totalGoles} goles en ${jugados.length} partidos` },
+    { k: 'empates', icono: '🤝', titulo: 'Empates', valor: empates, unidad: `de ${jugados.length}`, det: ceros ? `${ceros} acabaron 0-0` : 'Ningún 0-0' },
+    { k: 'factorcampo', icono: '🏟️', titulo: 'Victorias local / visitante', valor: `${victLocal} / ${victVisit}`, unidad: '',
+      det: `${Math.round(100 * victLocal / jugados.length)} % ganó el local` },
+  ];
+
+  // ── Equipos (con la clasificación final) ──
+  const maxO = Math.max(...jugados.map(m => m.o));
+  const final = clasificacionHistorica(ps, maxO, federacion, nombreDe);
+  const porEq = f => ({ eq: { nombre: f.nombre, pid: f.pid } });
+  const secEquipos = [
+    tarjeta('victorias', '🏆', 'Más victorias', final.map(f => ({ ...porEq(f), v: f.g })), { unidad: 'victorias' }),
+    tarjeta('masempates', '🤝', 'Más empates', final.map(f => ({ ...porEq(f), v: f.e })), { unidad: 'empates' }),
+    tarjeta('derrotas', '💔', 'Más derrotas', final.map(f => ({ ...porEq(f), v: f.p })), { unidad: 'derrotas' }),
+    tarjeta('ataque', '🎯', 'Mejor ataque', final.map(f => ({ ...porEq(f), v: f.gf })), { unidad: 'goles a favor' }),
+    tarjeta('defensa', '🧱', 'Mejor defensa', final.map(f => ({ ...porEq(f), v: f.gc })), { menor: true, unidad: 'goles en contra' }),
+    tarjeta('local', '🏠', 'Mejor local', Object.values(eqs).map(e => ({ eq: eqDe(e.k), v: e.ptsL, det: `${e.pjL} partidos en casa` })), { unidad: 'pts en casa' }),
+    tarjeta('visitante', '✈️', 'Mejor visitante', Object.values(eqs).map(e => ({ eq: eqDe(e.k), v: e.ptsV, det: `${e.pjV} partidos fuera` })), { unidad: 'pts fuera' }),
+  ];
+
+  // ── Rachas ──
+  const racha = (e, ok) => {
+    let best = { n: 0 }, n = 0, ini = null;
+    e.res.forEach(x => {
+      if (ok(x.r)) { if (!n) ini = x.o; n++; if (n > best.n) best = { n, ini, fin: x.o }; } else n = 0;
+    });
+    return best;
+  };
+  const rachaLista = ok => Object.values(eqs).map(e => {
+    const b = racha(e, ok);
+    return { eq: eqDe(e.k), v: b.n, det: b.n ? (b.ini === b.fin ? jNombre(b.ini) : `${jNombre(b.ini)} – ${jNombre(b.fin)}`) : null, ronda: b.n ? rondaDe(b.fin) : undefined };
+  });
+  const secRachas = [
+    tarjeta('rachaV', '🔥', 'Más victorias seguidas', rachaLista(r => r === 'V'), { unidad: 'partidos', modo: 'clasificacion', min: 2 }),
+    tarjeta('rachaInv', '🛡️', 'Más partidos sin perder', rachaLista(r => r !== 'D'), { unidad: 'partidos', modo: 'clasificacion', min: 2 }),
+    tarjeta('rachaD', '🥶', 'Más derrotas seguidas', rachaLista(r => r === 'D'), { unidad: 'partidos', modo: 'clasificacion', min: 2 }),
+    tarjeta('rachaSinG', '🏜️', 'Más partidos sin ganar', rachaLista(r => r !== 'V'), { unidad: 'partidos', modo: 'clasificacion', min: 2 }),
+  ];
+
+  // ── Clasificación jornada a jornada ──
+  const ordenes = [...new Set(jugados.map(m => m.o))].sort((a, b) => a - b);
+  const tablas = ordenes.map(o => ({ o, t: clasificacionHistorica(ps, o, federacion, nombreDe) }));
+  const lideradas = {};
+  tablas.forEach(({ t }) => { lideradas[t[0].id] = (lideradas[t[0].id] || 0) + 1; });
+  const campeon = final[0];
+  // Remontada del campeón: mayor desventaja con el líder que recuperó.
+  let remontada = { v: 0 };
+  tablas.forEach(({ o, t }) => {
+    const c = t.find(f => f.id === campeon.id);
+    const d = t[0].pts - c.pts;
+    if (d > remontada.v) remontada = { v: d, o, lider: t[0].nombre };
+  });
+  // Ventaja desperdiciada: mayor ventaja sobre el 2.º de un líder que no fue campeón.
+  let desperdicio = { v: 0 };
+  tablas.forEach(({ o, t }) => {
+    if (t.length < 2 || t[0].id === campeon.id) return;
+    const d = t[0].pts - t[1].pts;
+    if (d > desperdicio.v) desperdicio = { v: d, o, f: t[0] };
+  });
+  // Mayor subida y caída de puestos entre dos jornadas seguidas (desde la 2.ª).
+  let subida = { v: 0 }, caida = { v: 0 };
+  tablas.forEach(({ o, t }, i) => {
+    if (i < 2) return;   // la 1.ª y 2.ª jornada mueven mucho la tabla
+    const antes = Object.fromEntries(tablas[i - 1].t.map((f, j) => [f.id, j]));
+    t.forEach((f, j) => {
+      const mv = antes[f.id] - j;
+      if (mv > subida.v) subida = { v: mv, o, f, de: antes[f.id] + 1, a: j + 1 };
+      if (-mv > caida.v) caida = { v: -mv, o, f, de: antes[f.id] + 1, a: j + 1 };
+    });
+  });
+  // Vueltas: cada una son (nº de equipos − 1) jornadas (o nº de equipos si es impar, por el que descansa).
+  const nEq = Object.keys(eqs).length;
+  const porVuelta = nEq % 2 ? nEq : nEq - 1;
+  const nVueltas = Math.ceil(ordenes.length / porVuelta);
+  const vueltas = nVueltas > 1 && porVuelta > 1 ? Array.from({ length: nVueltas }, (_, i) => {
+    const desde = ordenes[i * porVuelta], hasta = ordenes[Math.min((i + 1) * porVuelta, ordenes.length) - 1];
+    const pts = {};
+    jugados.filter(m => m.o >= desde && m.o <= hasta).forEach(m => {
+      pts[m.kl] = (pts[m.kl] || 0) + (m.gl > m.gv ? 3 : m.gl === m.gv ? 1 : 0);
+      pts[m.kv] = (pts[m.kv] || 0) + (m.gv > m.gl ? 3 : m.gl === m.gv ? 1 : 0);
+    });
+    const max = Math.max(...Object.values(pts));
+    return { i: i + 1, max, eqs: Object.keys(pts).filter(k => pts[k] === max).map(eqDe), desde, hasta };
+  }) : [];
+  const secClasif = [
+    tarjeta('lider', '👑', 'Más jornadas como líder', Object.entries(lideradas).map(([k, v]) => ({ eq: eqDe(k), v })), { unidad: `de ${ordenes.length}` }),
+    { k: 'campeon', icono: '🏅', titulo: 'Campeón', valor: campeon.pts, unidad: 'pts', equipos: [{ nombre: campeon.nombre, pid: campeon.pid }],
+      det: final[1] ? `${campeon.pts - final[1].pts} pts más que ${final[1].nombre}` : null, ronda: 'todas', modo: 'clasificacion' },
+    remontada.v > 0 ? { k: 'remontada', icono: '🚀', titulo: 'Remontada del campeón', valor: remontada.v, unidad: 'pts por detrás',
+      equipos: [{ nombre: campeon.nombre, pid: campeon.pid }], det: `Tras la ${jNombre(remontada.o)}, a ${remontada.v} pts de ${remontada.lider}`,
+      ronda: rondaDe(remontada.o), modo: 'clasificacion' }
+      : { k: 'remontada', icono: '🚀', titulo: 'Remontada del campeón', valor: 0, unidad: 'pts', equipos: [{ nombre: campeon.nombre, pid: campeon.pid }],
+          det: 'Nunca estuvo por detrás del líder en puntos' },
+    desperdicio.v > 0 ? { k: 'desperdicio', icono: '😱', titulo: 'Mayor ventaja desperdiciada', valor: desperdicio.v, unidad: 'pts de ventaja',
+      equipos: [{ nombre: desperdicio.f.nombre, pid: desperdicio.f.pid }], det: `Líder tras la ${jNombre(desperdicio.o)} y no ganó la liga`,
+      ronda: rondaDe(desperdicio.o), modo: 'clasificacion' } : null,
+    subida.v > 0 ? { k: 'subida', icono: '⏫', titulo: 'Mayor subida en una jornada', valor: subida.v, unidad: 'puestos',
+      equipos: [{ nombre: subida.f.nombre, pid: subida.f.pid }], det: `${jNombre(subida.o)}: del ${subida.de}.º al ${subida.a}.º`, ronda: rondaDe(subida.o), modo: 'clasificacion' } : null,
+    caida.v > 0 ? { k: 'caida', icono: '⏬', titulo: 'Mayor caída en una jornada', valor: caida.v, unidad: 'puestos',
+      equipos: [{ nombre: caida.f.nombre, pid: caida.f.pid }], det: `${jNombre(caida.o)}: del ${caida.de}.º al ${caida.a}.º`, ronda: rondaDe(caida.o), modo: 'clasificacion' } : null,
+    ...vueltas.map(v => ({ k: 'vuelta' + v.i, icono: v.i === 1 ? '1️⃣' : v.i === 2 ? '2️⃣' : '3️⃣', titulo: `Mejor ${v.i}.ª vuelta`, valor: v.max, unidad: 'pts',
+      equipos: v.eqs, det: `${jNombre(v.desde)} – ${jNombre(v.hasta)}`, ronda: rondaDe(v.hasta), modo: 'clasificacion' })),
+  ];
+
+  return [
+    { titulo: '⚽ Partidos', tarjetas: secPartidos.filter(Boolean) },
+    { titulo: '👥 Equipos', tarjetas: secEquipos.filter(Boolean) },
+    { titulo: '🔥 Rachas', tarjetas: secRachas.filter(Boolean) },
+    { titulo: '📊 Clasificación', tarjetas: secClasif.filter(Boolean) },
+  ].filter(x => x.tarjetas.length);
+}
+
 function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, ruta, onRuta, palmares }) {
   const fedId = federacion?.id;
   const [grupos, setGrupos] = useState(undefined);
@@ -19486,11 +19649,11 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
   const rondas = [];
   ps.forEach(m => { if (!rondas.some(x => x.ronda === (m.ronda || ''))) rondas.push({ ronda: m.ronda || '', orden: m.orden || 0 }); });
   rondas.sort((a, b) => a.orden - b.orden);
-  const modo = ruta[3] === 'clasificacion' ? 'clasificacion' : 'partidos';
+  const modo = ruta[3] === 'clasificacion' || ruta[3] === 'estadisticas' ? ruta[3] : 'partidos';
   const ronda = ruta[2] === 'todas' ? 'todas' : rondas.some(x => x.ronda === ruta[2]) ? ruta[2]
     : modo === 'clasificacion' ? 'todas' : rondas[0]?.ronda;
   const ir = (t, c, j, reemplazar = false, m = modo) =>
-    onRuta(m === 'clasificacion' ? [t, c || competicion, j || ronda, 'clasificacion'] : [t, c, j].filter(x => x != null), reemplazar);
+    onRuta(m !== 'partidos' ? [t, c || competicion, j || ronda, m] : [t, c, j].filter(x => x != null), reemplazar);
   const idx = rondas.findIndex(x => x.ronda === ronda);
   const nombreDe = (id, nom) => participantes.find(p => p.id === id)?.nombre || nom;
   const esMio = m => miParticipanteId && (m.local_id === miParticipanteId || m.visitante_id === miParticipanteId);
@@ -19503,6 +19666,7 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
   const jEnd = ronda === 'todas' ? ultimaOrden : (rondas[idx]?.orden ?? ultimaOrden);
   const esFinal = jEnd >= ultimaOrden;
   const clasif = modo === 'clasificacion' && ps.length ? clasificacionHistorica(ps, jEnd, federacion, nombreDe) : [];
+  const estadisticas = modo === 'estadisticas' && ps.length ? estadisticasTemporada(ps, federacion, nombreDe) : [];
   const anterior = modo === 'clasificacion' && ps.length
     ? (() => { const prev = rondas.filter(x => x.orden < jEnd).pop(); return prev ? clasificacionHistorica(ps, prev.orden, federacion, nombreDe) : null; })() : null;
   const posAnterior = anterior ? Object.fromEntries(anterior.map((f, i) => [f.id, i + 1])) : null;
@@ -19567,13 +19731,13 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
       {partidos?.error && <div className="empty">No se pudieron cargar: {partidos.error}</div>}
       {ps.length > 0 && <>
         <div role="group" aria-label="Ver" style={{display:'inline-flex', border:'1.5px solid var(--borde)', borderRadius:8, overflow:'hidden', marginBottom:'.55rem'}}>
-          {[['partidos', '⚽ Partidos'], ['clasificacion', '📊 Clasificación']].map(([k, t]) => (
+          {[['partidos', '⚽ Partidos'], ['clasificacion', '📊 Clasificación'], ['estadisticas', '📈 Estadísticas']].map(([k, t]) => (
             <button key={k} onClick={() => ir(temporada, competicion, ronda, true, k)} aria-pressed={modo === k}
                     style={{border:'none', padding:'.3rem .8rem', fontSize:'.82rem', fontWeight:600, cursor:'pointer', fontFamily:'inherit',
                             background: modo === k ? 'var(--borde)' : 'transparent', color: modo === k ? '#fff' : 'var(--texto)'}}>{t}</button>
           ))}
         </div>
-        <div style={{display:'flex', flexWrap:'wrap', gap:'.4rem', alignItems:'center', marginBottom:'.5rem'}}>
+        <div style={{display: modo === 'estadisticas' ? 'none' : 'flex', flexWrap:'wrap', gap:'.4rem', alignItems:'center', marginBottom:'.5rem'}}>
           {(!soloMio || modo === 'clasificacion') && <>
             <button className="btn btn-sec btn-sm" aria-label="Jornada anterior" disabled={ronda === 'todas' || idx <= 0}
                     onClick={() => ir(temporada, competicion, rondas[idx - 1].ronda, true)}>‹</button>
@@ -19590,6 +19754,43 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
             </button>
           )}
         </div>
+        {modo === 'estadisticas' && <>
+          {estadisticas.map(sec => (
+            <div key={sec.titulo} style={{marginBottom:'.9rem'}}>
+              <h3 style={{fontSize:'.9rem', margin:'.2rem 0 .45rem'}}>{sec.titulo}</h3>
+              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', gap:'.5rem'}}>
+                {sec.tarjetas.map(t => {
+                  const clic = t.ronda !== undefined && t.modo ? () => ir(temporada, competicion, t.ronda || 'todas', false, t.modo) : null;
+                  return (
+                    <div key={t.k} {...(clic ? { onClick: clic, onKeyDown: teclaClic, tabIndex: 0, 'data-clic': true, role: 'button',
+                                                  title: t.modo === 'partidos' ? 'Ver la jornada' : 'Ver la clasificación de esa jornada' } : {})}
+                         style={{border:'1.5px solid var(--gris)', borderRadius:10, padding:'.5rem .65rem', background:'var(--fondo-sub)', cursor: clic ? 'pointer' : undefined}}>
+                      <div style={{fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>{t.icono} {t.titulo}</div>
+                      <div style={{display:'flex', alignItems:'baseline', gap:'.3rem', margin:'.1rem 0'}}>
+                        <span style={{fontSize:'1.35rem', fontWeight:800, fontVariantNumeric:'tabular-nums'}}>{t.valor}</span>
+                        {t.unidad && <span style={{fontSize:'.72rem', color:'var(--texto2)'}}>{t.unidad}</span>}
+                      </div>
+                      {t.equipos?.length > 0 && (
+                        <div style={{fontSize:'.82rem', overflowWrap:'anywhere'}}>
+                          {t.equipos.length > 4 ? `${t.equipos.length} equipos` : t.equipos.map((e, i) => (
+                            <span key={i} style={{fontWeight: e.pid && e.pid === miParticipanteId ? 800 : 600}}>
+                              {i > 0 ? (i === t.equipos.length - 1 ? ' y ' : ', ') : ''}{e.nombre}{e.pid && e.pid === miParticipanteId ? ' ⭐' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {t.det && <div style={{fontSize:'.7rem', color:'var(--texto2)', marginTop:'.1rem'}}>{t.det}{clic ? ' ›' : ''}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          <p style={{fontSize:'.72rem', color:'var(--texto2)'}}>
+            Calculadas con los partidos de esta temporada (3-1-0). Las remontadas se miden en la clasificación: puntos por detrás del líder tras cada jornada.
+            Pulsa una tarjeta con › para ir a esa jornada.
+          </p>
+        </>}
         {modo === 'clasificacion' && <>
           <div style={{overflowX:'auto'}}>
             <table className="tabla-jugadores">
@@ -19650,9 +19851,9 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
             {visibles.filter(m => (m.ronda || '') === rn).map(fila)}
           </div>
         ))}
-        <p style={{fontSize:'.72rem', color:'var(--texto2)', marginTop:'.4rem'}}>
+        {modo !== 'estadisticas' && <p style={{fontSize:'.72rem', color:'var(--texto2)', marginTop:'.4rem'}}>
           {ps.length} partidos en {rondas.length} jornadas. Para ver todos los partidos entre dos equipos, usa ⚔️ Comparar en la Clasificación histórica o el Cara a cara de la vista Equipos.
-        </p>
+        </p>}
       </>}
     </div>
   );

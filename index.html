@@ -19423,7 +19423,34 @@ function cargarPartidosHistoricos(fedId, temporada, competicion) {
   return promesa;
 }
 
-function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, ruta, onRuta }) {
+// Clasificación de una temporada pasada tras la jornada jEnd (orden), con las
+// mismas reglas que la Liga FILFA actual: 3-1-0 y los desempates de la liga
+// (ordenarConDesempate). Sin puntos fantasy en todos los partidos, no se usa "pf".
+function clasificacionHistorica(ps, jEnd, federacion, nombreDe) {
+  const clave = (id, nom) => id || 'n:' + normEquipoImport(nom);
+  const stats = {};
+  ps.forEach(m => [[m.local_id, m.local], [m.visitante_id, m.visitante]].forEach(([id, nom]) => {
+    const k = clave(id, nom);
+    if (!stats[k]) stats[k] = { id: k, pid: id || null, nombre: nombreDe(id, nom), pj: 0, g: 0, e: 0, p: 0, gf: 0, gc: 0, pts: 0, pf: 0 };
+  }));
+  const ms = ps.map(m => ({ jornada: m.orden || 0, local_id: clave(m.local_id, m.local), visitante_id: clave(m.visitante_id, m.visitante),
+                            pts_local: m.goles_local ?? null, pts_visitante: m.goles_visitante ?? null }));
+  let conPf = true;
+  ps.forEach((m, i) => {
+    if ((m.orden || 0) > jEnd || m.goles_local == null || m.goles_visitante == null) return;
+    const L = stats[ms[i].local_id], V = stats[ms[i].visitante_id];
+    const gl = Number(m.goles_local), gv = Number(m.goles_visitante);
+    L.pj++; V.pj++; L.gf += gl; L.gc += gv; V.gf += gv; V.gc += gl;
+    if (gl > gv) { L.g++; V.p++; L.pts += 3; } else if (gl < gv) { V.g++; L.p++; V.pts += 3; } else { L.e++; V.e++; L.pts++; V.pts++; }
+    if (m.pts_local == null || m.pts_visitante == null) conPf = false;
+    else { L.pf += Number(m.pts_local); V.pf += Number(m.pts_visitante); }
+  });
+  const criterios = criteriosDesempateH2H(federacion).filter(c => conPf || c !== 'pf');
+  const filas = Object.values(stats).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  return ordenarConDesempate(filas, ms, criterios, jEnd);
+}
+
+function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, ruta, onRuta, palmares }) {
   const fedId = federacion?.id;
   const [grupos, setGrupos] = useState(undefined);
   const [partidos, setPartidos] = useState(undefined);
@@ -19459,8 +19486,11 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
   const rondas = [];
   ps.forEach(m => { if (!rondas.some(x => x.ronda === (m.ronda || ''))) rondas.push({ ronda: m.ronda || '', orden: m.orden || 0 }); });
   rondas.sort((a, b) => a.orden - b.orden);
-  const ronda = ruta[2] === 'todas' ? 'todas' : rondas.some(x => x.ronda === ruta[2]) ? ruta[2] : rondas[0]?.ronda;
-  const ir = (t, c, j, reemplazar = false) => onRuta([t, c, j].filter(x => x != null), reemplazar);
+  const modo = ruta[3] === 'clasificacion' ? 'clasificacion' : 'partidos';
+  const ronda = ruta[2] === 'todas' ? 'todas' : rondas.some(x => x.ronda === ruta[2]) ? ruta[2]
+    : modo === 'clasificacion' ? 'todas' : rondas[0]?.ronda;
+  const ir = (t, c, j, reemplazar = false, m = modo) =>
+    onRuta(m === 'clasificacion' ? [t, c || competicion, j || ronda, 'clasificacion'] : [t, c, j].filter(x => x != null), reemplazar);
   const idx = rondas.findIndex(x => x.ronda === ronda);
   const nombreDe = (id, nom) => participantes.find(p => p.id === id)?.nombre || nom;
   const esMio = m => miParticipanteId && (m.local_id === miParticipanteId || m.visitante_id === miParticipanteId);
@@ -19468,6 +19498,29 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
   const gruposRonda = (soloMio || ronda === 'todas') ? rondas.map(x => x.ronda).filter(rn => visibles.some(m => (m.ronda || '') === rn)) : [ronda];
   const mioEnTemporada = miParticipanteId && ps.some(esMio);
   const nombreRonda = rn => /^J\d+$/.test(rn) ? `Jornada ${rn.slice(1)}` : rn || 'Sin jornada';
+  // Clasificación tras la jornada elegida ("Todas" = final) y la de la jornada anterior (para ▲▼).
+  const ultimaOrden = rondas.length ? rondas[rondas.length - 1].orden : 0;
+  const jEnd = ronda === 'todas' ? ultimaOrden : (rondas[idx]?.orden ?? ultimaOrden);
+  const esFinal = jEnd >= ultimaOrden;
+  const clasif = modo === 'clasificacion' && ps.length ? clasificacionHistorica(ps, jEnd, federacion, nombreDe) : [];
+  const anterior = modo === 'clasificacion' && ps.length
+    ? (() => { const prev = rondas.filter(x => x.orden < jEnd).pop(); return prev ? clasificacionHistorica(ps, prev.orden, federacion, nombreDe) : null; })() : null;
+  const posAnterior = anterior ? Object.fromEntries(anterior.map((f, i) => [f.id, i + 1])) : null;
+  // Comprobación con el palmarés: misma temporada y misma liga.
+  const oficial = (() => {
+    if (modo !== 'clasificacion' || !esFinal || !palmares?.temporadas) return null;
+    const t = palmares.temporadas.find(t => t.nombre === temporada);
+    if (!t) return null;
+    const ligas = palmares.competiciones.filter(c => c.temporada_id === t.id && c.tipo === 'liga');
+    const comp = ligas.find(c => normPalmares(c.nombre) === normPalmares(competicion)) || (ligas.length === 1 && comps.length === 1 ? ligas[0] : null);
+    if (!comp) return null;
+    const ents = palmares.entradas.filter(e => e.competicion_id === comp.id);
+    if (!ents.length) return null;
+    const puestoDe = f => (ents.find(e => (e.participante_id && e.participante_id === f.pid) || normEquipoImport(e.equipo) === normEquipoImport(f.nombre))
+      || ents.find(e => 'n:' + normEquipoImport(e.equipo) === f.id))?.puesto;
+    const difs = clasif.filter((f, i) => { const p = puestoDe(f); return p != null && p !== i + 1; });
+    return { coincide: difs.length === 0, difs: difs.length, comp: comp.nombre };
+  })();
   const fila = m => {
     const L = nombreDe(m.local_id, m.local), V = nombreDe(m.visitante_id, m.visitante);
     const gana = m.goles_local > m.goles_visitante ? 'L' : m.goles_local < m.goles_visitante ? 'V'
@@ -19513,24 +19566,85 @@ function PartidosHistoricosVista({ federacion, participantes, miParticipanteId, 
       {partidos === undefined && <Spinner filas={7} />}
       {partidos?.error && <div className="empty">No se pudieron cargar: {partidos.error}</div>}
       {ps.length > 0 && <>
+        <div role="group" aria-label="Ver" style={{display:'inline-flex', border:'1.5px solid var(--borde)', borderRadius:8, overflow:'hidden', marginBottom:'.55rem'}}>
+          {[['partidos', '⚽ Partidos'], ['clasificacion', '📊 Clasificación']].map(([k, t]) => (
+            <button key={k} onClick={() => ir(temporada, competicion, ronda, true, k)} aria-pressed={modo === k}
+                    style={{border:'none', padding:'.3rem .8rem', fontSize:'.82rem', fontWeight:600, cursor:'pointer', fontFamily:'inherit',
+                            background: modo === k ? 'var(--borde)' : 'transparent', color: modo === k ? '#fff' : 'var(--texto)'}}>{t}</button>
+          ))}
+        </div>
         <div style={{display:'flex', flexWrap:'wrap', gap:'.4rem', alignItems:'center', marginBottom:'.5rem'}}>
-          {!soloMio && <>
+          {(!soloMio || modo === 'clasificacion') && <>
             <button className="btn btn-sec btn-sm" aria-label="Jornada anterior" disabled={ronda === 'todas' || idx <= 0}
                     onClick={() => ir(temporada, competicion, rondas[idx - 1].ronda, true)}>‹</button>
             <select value={ronda} onChange={e => ir(temporada, competicion, e.target.value, true)} aria-label="Jornada" style={inpPalmares}>
-              {rondas.map(x => <option key={x.ronda} value={x.ronda}>{nombreRonda(x.ronda)}</option>)}
-              <option value="todas">Todas las jornadas</option>
+              {rondas.map(x => <option key={x.ronda} value={x.ronda}>{modo === 'clasificacion' ? `Tras la ${nombreRonda(x.ronda).toLowerCase()}` : nombreRonda(x.ronda)}</option>)}
+              <option value="todas">{modo === 'clasificacion' ? 'Clasificación final' : 'Todas las jornadas'}</option>
             </select>
             <button className="btn btn-sec btn-sm" aria-label="Jornada siguiente" disabled={ronda === 'todas' || idx >= rondas.length - 1}
                     onClick={() => ir(temporada, competicion, rondas[idx + 1].ronda, true)}>›</button>
           </>}
-          {mioEnTemporada && (
+          {mioEnTemporada && modo === 'partidos' && (
             <button className={`chip chip-xs${soloMio ? ' on' : ''}`} aria-pressed={soloMio} onClick={() => setSoloMio(!soloMio)} style={{marginLeft:'auto'}}>
               {soloMio ? '✓ ' : ''}⭐ Solo mi equipo
             </button>
           )}
         </div>
-        {gruposRonda.map(rn => (
+        {modo === 'clasificacion' && <>
+          <div style={{overflowX:'auto'}}>
+            <table className="tabla-jugadores">
+              <thead>
+                <tr>
+                  <th style={{textAlign:'right'}}>#</th><th aria-label="Cambio de puesto"></th><th>Equipo</th>
+                  <th style={{textAlign:'right'}} title="Partidos jugados">PJ</th>
+                  <th className="solo-escritorio" style={{textAlign:'right'}} title="Ganados">G</th>
+                  <th className="solo-escritorio" style={{textAlign:'right'}} title="Empatados">E</th>
+                  <th className="solo-escritorio" style={{textAlign:'right'}} title="Perdidos">P</th>
+                  <th className="solo-escritorio" style={{textAlign:'right'}} title="Goles a favor">GF</th>
+                  <th className="solo-escritorio" style={{textAlign:'right'}} title="Goles en contra">GC</th>
+                  <th style={{textAlign:'right'}} title="Diferencia de goles">DG</th>
+                  <th style={{textAlign:'right'}}>Pts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {clasif.map((f, i) => {
+                  const antes = posAnterior?.[f.id];
+                  const mov = antes ? antes - (i + 1) : 0;
+                  const mio = f.pid && f.pid === miParticipanteId;
+                  const n = { textAlign:'right', fontVariantNumeric:'tabular-nums' };
+                  return (
+                    <tr key={f.id} style={{fontWeight: mio ? 700 : undefined, background: mio ? 'rgba(47,158,85,.12)' : undefined}}>
+                      <td style={n}>{i + 1}</td>
+                      <td style={{fontSize:'.72rem', fontWeight:700, whiteSpace:'nowrap', color: mov > 0 ? '#2f9e55' : mov < 0 ? '#c0392b' : 'var(--texto2)'}}
+                          title={antes ? `Jornada anterior: ${antes}º` : ''}>
+                        {mov > 0 ? `▲${mov}` : mov < 0 ? `▼${-mov}` : antes ? '=' : ''}
+                      </td>
+                      <td style={{overflowWrap:'anywhere'}}>{f.nombre}{mio ? ' ⭐' : ''}</td>
+                      <td style={n}>{f.pj}</td>
+                      <td className="solo-escritorio" style={n}>{f.g}</td>
+                      <td className="solo-escritorio" style={n}>{f.e}</td>
+                      <td className="solo-escritorio" style={n}>{f.p}</td>
+                      <td className="solo-escritorio" style={n}>{f.gf}</td>
+                      <td className="solo-escritorio" style={n}>{f.gc}</td>
+                      <td style={n}>{f.gf - f.gc > 0 ? '+' : ''}{f.gf - f.gc}</td>
+                      <td style={{...n, fontWeight:800}}>{f.pts}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {oficial && (oficial.coincide
+            ? <p style={{fontSize:'.74rem', color:'#2f9e55', marginTop:'.4rem'}}>✓ Coincide con la clasificación del palmarés ({oficial.comp}).</p>
+            : <p style={{fontSize:'.74rem', color:'#b9770e', marginTop:'.4rem'}}>
+                ⚠️ {oficial.difs} equipo{oficial.difs === 1 ? '' : 's'} no coincide{oficial.difs === 1 ? '' : 'n'} con su puesto en el palmarés ({oficial.comp}):
+                puede faltar algún partido o haber sanciones que no están en los datos. La oficial es la del palmarés.
+              </p>)}
+          <p style={{fontSize:'.72rem', color:'var(--texto2)', marginTop:'.3rem'}}>
+            Calculada con los partidos: 3 puntos por victoria, 1 por empate y los criterios de desempate de la Liga FILFA. ▲▼ = puestos ganados o perdidos respecto a la jornada anterior.
+          </p>
+        </>}
+        {modo === 'partidos' && gruposRonda.map(rn => (
           <div key={rn} style={{marginBottom:'.5rem'}}>
             {gruposRonda.length > 1 && <div style={{fontSize:'.78rem', fontWeight:700, color:'var(--texto2)', margin:'.4rem 0 .1rem'}}>{nombreRonda(rn)}</div>}
             {visibles.filter(m => (m.ronda || '') === rn).map(fila)}
@@ -22946,7 +23060,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
       </div>
 
       {vista === 'partidos' && <PartidosHistoricosVista federacion={federacion} participantes={participantes} miParticipanteId={miParticipanteId}
-                                                        ruta={rutaSub} onRuta={setRutaSub} />}
+                                                        ruta={rutaSub} onRuta={setRutaSub} palmares={datos} />}
 
       {vista === 'temporadas' && (
         <div className="card">

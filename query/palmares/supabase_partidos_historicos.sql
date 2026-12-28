@@ -54,7 +54,8 @@ grant select, insert, update, delete on partidos_historicos to authenticated;
 -- security_invoker: respeta el RLS de partidos_historicos (solo miembros de la federación).
 create or replace view partidos_historicos_grupos with (security_invoker = true) as
   select federacion_id, temporada, competicion, min(tipo) as tipo, count(*)::int as partidos,
-         count(distinct ronda)::int as rondas, bool_or(origen = 'app') as app
+         count(distinct ronda)::int as rondas, bool_or(origen = 'app') as app,
+         max(id) as ultimo_id   -- cambia al reimportar: la app renueva su copia local
     from partidos_historicos
    group by federacion_id, temporada, competicion;
 revoke all on partidos_historicos_grupos from anon;

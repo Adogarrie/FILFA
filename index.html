@@ -23400,7 +23400,25 @@ function CompeticionPalmares({ comp, entradas, miParticipanteId, principal, onHi
 // Récords que dependen de cómo se puntuaba la Liga Fantástica: se comparan solo
 // entre temporadas con el mismo sistema (palmares_temporadas.sistema_fantasy).
 const RECORDS_FANTASY = new Set(['mejor_jornada', 'mas_puntos_temporada']);
-function RecordsPalmares({ records, temporadas }) {
+// Récord de puntos fantasy de una temporada para TODOS los equipos (no solo el que más hizo ese año):
+// sale de los puntos de cada equipo en la clasificación de la Liga Fantástica (puntos_comp). Las
+// temporadas sin esos puntos conservan el récord guardado.
+function recordsConPuntosFantasy(records, datos) {
+  if (!datos) return records;
+  const comps = datos.competiciones.filter(c => c.tipo === 'fantasy');
+  const sinteticos = [];
+  const conPuntos = new Set();
+  comps.forEach(c => {
+    const es = datos.entradas.filter(e => e.competicion_id === c.id && e.puntos_comp != null);
+    if (!es.length) return;
+    conPuntos.add(c.temporada_id);
+    es.forEach(e => sinteticos.push({ id: 'e' + e.id, temporada_id: c.temporada_id, tipo: 'mas_puntos_temporada', valor: Number(e.puntos_comp),
+      participante_id: e.participante_id, equipo: e.equipo, detalle: e.puesto === PUESTO_PARTICIPANTE ? null : `${e.puesto}.º de la liga` }));
+  });
+  return [...records.filter(r => r.tipo !== 'mas_puntos_temporada' || !conPuntos.has(r.temporada_id)), ...sinteticos];
+}
+function RecordsPalmares({ records: recordsGuardados, temporadas, datos }) {
+  const records = recordsConPuntosFantasy(recordsGuardados, datos);
   const nomT = id => temporadas.find(t => t.id === id)?.nombre || '';
   const sisT = id => temporadas.find(t => t.id === id)?.sistema_fantasy || '';
   return Object.entries(PALMARES_RECORDS).flatMap(([tipo, def]) => {
@@ -23419,7 +23437,7 @@ function RecordsPalmares({ records, temporadas }) {
           {sis && <span style={{fontWeight:400, fontSize:'.76rem', color:'var(--texto2)'}}> · ⭐ puntuación «{sis}»</span>}
           {!sis && sistemas.length > 1 && <span style={{fontWeight:400, fontSize:'.76rem', color:'var(--texto2)'}}> · puntuación actual</span>}
         </div>
-        {rs.slice(0, 5).map(r => (
+        {rs.slice(0, RECORDS_FANTASY.has(tipo) ? 10 : 5).map(r => (
           <div key={r.id} style={{display:'flex', gap:'.5rem', alignItems:'baseline', fontSize:'.84rem', padding:'.2rem 0',
                                   borderTop:'1px solid var(--gris)', fontWeight: Number(r.valor) === max ? 700 : 400}}>
             <span style={{minWidth:96, fontVariantNumeric:'tabular-nums', whiteSpace:'nowrap'}}>
@@ -23824,7 +23842,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
           <h2 style={{marginBottom:'.6rem'}}>Récords históricos</h2>
           {datos.records.length === 0
             ? <div className="empty">No hay récords registrados.</div>
-            : <RecordsPalmares records={datos.records} temporadas={datos.temporadas} />}
+            : <RecordsPalmares records={datos.records} temporadas={datos.temporadas} datos={datos} />}
         </div>
       )}
 

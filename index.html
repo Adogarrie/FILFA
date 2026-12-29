@@ -18369,6 +18369,15 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
     if (error) { avisar(error.code === '23505' ? PALMARES_ERRORES.palmares_temporada_existe : errorPalmares(error)); return; }
     recargar();
   };
+  const cambiarSistema = async t => {
+    const v = await pedirTexto({ titulo: 'Puntuación de la Liga Fantástica', boton: 'Guardar', valor: t.sistema_fantasy || '',
+      texto: `Si en ${t.nombre} la Liga Fantástica se puntuaba de otra forma, ponle un nombre (p. ej. «Clásica 90s»). Las temporadas con el mismo nombre se comparan entre sí en los récords de puntos fantasy. Déjalo vacío si es la puntuación actual.` });
+    if (v === null || v === undefined) return;
+    const val = v.trim().slice(0, 40) || null;
+    const { error } = await sb.from('palmares_temporadas').update({ sistema_fantasy: val }).eq('id', t.id);
+    if (error) { avisar(/sistema_fantasy/.test(error.message || '') ? 'Falta ejecutar supabase_palmares_sistema.sql en Supabase.' : errorPalmares(error), 'error'); return; }
+    recargar();
+  };
   const borrarTemporada = async t => {
     if (!await confirmar({ titulo: 'Borrar temporada', boton: 'Borrar temporada', peligro: true }, `¿Borrar la temporada ${t.nombre} del palmarés, con todas sus clasificaciones y récords? No se puede deshacer.`)) return;
     const { error } = await sb.from('palmares_temporadas').delete().eq('id', t.id);
@@ -18625,9 +18634,11 @@ function AdminPalmares({ federacion, participantes, onFederacionUpdate, actorNom
                         className="btn-texto" style={{fontSize:'.92rem'}}>
                   {abierta === t.id ? '▾' : '▸'} {t.nombre}
                 </button>
-                <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>{comps.length} {comps.length === 1 ? 'competición' : 'competiciones'} · {t.origen === 'app' ? 'jugada en la app' : 'a mano'}</span>
+                <span style={{fontSize:'.76rem', color:'var(--texto2)'}}>{comps.length} {comps.length === 1 ? 'competición' : 'competiciones'} · {t.origen === 'app' ? 'jugada en la app' : 'a mano'}{t.sistema_fantasy ? ` · ⭐ puntuación «${t.sistema_fantasy}»` : ''}</span>
                 {barraGuardar}
                 <span style={{marginLeft:'auto', display:'flex', gap:'.6rem'}}>
+                  <button onClick={() => cambiarSistema(t)} className="btn-texto" style={{fontSize:'.8rem'}}
+                          title="Marcar que la Liga Fantástica de esta temporada se puntuaba de otra forma">⭐ Puntuación</button>
                   <button onClick={() => renombrarTemporada(t)} className="btn-texto" style={{fontSize:'.8rem'}}>Renombrar</button>
                   <button onClick={() => borrarTemporada(t)} className="btn-texto peligro" style={{fontSize:'.8rem'}}>Borrar</button>
                 </span>
@@ -18918,6 +18929,70 @@ function leerCalendarioExcel(filas) {
   return partidos;
 }
 
+// Clasificación de una hoja (Liga Fantástica de temporadas sin partidos): una fila por equipo
+// con «puesto · equipo · puntos» (el puesto es opcional), estén en las columnas que estén.
+function leerClasificacionExcel(filas) {
+  const num = v => {
+    if (v == null) return null;
+    let t = String(v).trim();
+    if (!t) return null;
+    if (/[.,].*[.,]/.test(t) && /\d[.,]\d{1,2}$/.test(t) && !/^-?\d{1,3}([.,]\d{3})+$/.test(t))
+      t = t.slice(0, -t.match(/[.,]\d+$/)[0].length).replace(/[.,]/g, '') + '.' + t.match(/[.,](\d+)$/)[1];   // 1.712,5 / 1,712.5
+    else if (/^-?\d{1,3}([.,]\d{3})+$/.test(t)) t = t.replace(/[.,]/g, '');     // 1.854 / 1,854
+    else t = t.replace(',', '.');
+    const n = Number(t);
+    return isNaN(n) ? null : n;
+  };
+  const res = [];
+  filas.forEach(f => {
+    if (!f) return;
+    const i = f.findIndex(v => v != null && String(v).trim() && num(v) === null);
+    if (i < 0) return;
+    const equipo = String(f[i]).trim();
+    if (/^(equipo|equipos|nombre|puntos|pts|total|puesto|pos\.?|clasificaci[oó]n)$/i.test(equipo)) return;
+    const pts = f.slice(i + 1).map(num).find(x => x !== null);
+    if (pts == null) return;
+    const pos = f.slice(0, i).map(num).filter(x => x !== null).pop();
+    res.push({ equipo, puntos: pts, pos: pos != null && Number.isInteger(pos) && pos > 0 ? pos : null });
+  });
+  if (res.length < 2) return [];
+  // Puesto: el de la hoja si todos lo tienen; si no, el orden de las filas.
+  const conPos = res.every(x => x.pos);
+  return res.map((x, k) => ({ equipo: x.equipo, puntos: x.puntos, puesto: conPos ? x.pos : k + 1 }))
+    .sort((a, b) => a.puesto - b.puesto);
+}
+
+// Temporada a partir del nombre de una hoja ("199495", "1994-95", "94_95"…), con el formato de las del palmarés.
+function temporadaDeHoja(hoja, temporadas) {
+  const d = String(hoja).replace(/\D/g, '');
+  let a, b;
+  if (d.length === 6) { a = d.slice(0, 4); b = d.slice(4); }
+  else if (d.length === 8) { a = d.slice(0, 4); b = d.slice(6); }
+  else if (d.length === 4) { a = (Number(d.slice(0, 2)) >= 50 ? '19' : '20') + d.slice(0, 2); b = d.slice(2); }
+  else return '';
+  const t = temporadas.find(t => { const x = t.nombre.replace(/\D/g, ''); return x === a + b || x === a.slice(2) + b || x === a + String(Number(a) + 1); });
+  if (t) return t.nombre;
+  return temporadas.some(t => /^\d{2}\s*\/\s*\d{2}$/.test(t.nombre.trim())) ? `${a.slice(2)}/${b}` : `${a}/${b}`;
+}
+
+// Empareja la clasificación del Excel con los equipos que ya tiene esa Liga Fantástica en el palmarés.
+// filas: [{ equipo (Excel), eq: { nombre, id } }] → { pares: [{ f, e|null }], sobran: [entradas sin pareja] }
+function emparejarClasifPalmares(filas, entradas) {
+  const usadas = new Set();
+  const n = normEquipoImport;
+  const pares = filas.map(f => {
+    const e = entradas.find(e => !usadas.has(e.id) && ((f.eq.id && e.participante_id === f.eq.id) || n(e.equipo) === n(f.eq.nombre) || n(e.equipo) === n(f.equipo)));
+    if (e) usadas.add(e.id);
+    return { f, e: e || null };
+  });
+  pares.filter(x => !x.e).forEach(x => {
+    const libres = entradas.filter(e => !usadas.has(e.id)).map(e => ({ clave: e.id, nombre: e.equipo }));
+    const id = emparejarEquipo(x.f.eq.nombre, libres) ?? emparejarEquipo(x.f.equipo, libres);
+    if (id != null) { x.e = entradas.find(e => e.id === id); usadas.add(id); }
+  });
+  return { pares, sobran: entradas.filter(e => !usadas.has(e.id)) };
+}
+
 // Temporada a partir del nombre del archivo ("CALENDARIO LIGA 24_25" → la del palmarés que acabe en 24/25).
 function temporadaDeArchivo(nombre, temporadas) {
   const m = /(\d{2})\s*[_\-\/ ]\s*(\d{2})(?!\d)/.exec(nombre);
@@ -18970,32 +19045,47 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
     for (const file of files) {
       try {
         const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-        const hojas = wb.SheetNames.map(h => ({ hoja: h, partidos: leerCalendarioExcel(XLSX.utils.sheet_to_json(wb.Sheets[h], { header: 1, raw: false, defval: null })) }))
-          .filter(h => h.partidos.length);
-        hojas.forEach(h => nuevos.push({ id: file.name + '|' + h.hoja, archivo: file.name, hoja: h.hoja, partidos: h.partidos, incluir: true,
+        const leidas = wb.SheetNames.map(h => {
+          const filas = XLSX.utils.sheet_to_json(wb.Sheets[h], { header: 1, raw: false, defval: null });
+          const partidos = leerCalendarioExcel(filas);
+          return { hoja: h, partidos, clasif: partidos.length ? null : leerClasificacionExcel(filas) };
+        });
+        const hojas = leidas.filter(h => h.partidos.length);
+        hojas.forEach(h => nuevos.push({ id: file.name + '|' + h.hoja, archivo: file.name, hoja: h.hoja, tipo: 'liga', partidos: h.partidos, incluir: true,
           temporada: temporadaDeArchivo(file.name, palmares?.temporadas || []), competicion: competicionDeHoja(h.hoja, hojas.length) }));
-        if (!hojas.length) avisar(`${file.name}: no se ha encontrado ningún partido («Equipo 2 - 1 Equipo» bajo «JORNADA N»).`, 'aviso');
+        // Hojas sin partidos pero con una clasificación «puesto · equipo · puntos»: Liga Fantástica de esa temporada.
+        const clasifs = leidas.filter(h => h.clasif?.length);
+        clasifs.forEach(h => {
+          const temporada = temporadaDeHoja(h.hoja, palmares?.temporadas || []) || temporadaDeArchivo(file.name, palmares?.temporadas || []);
+          const t = (palmares?.temporadas || []).find(t => t.nombre === temporada);
+          nuevos.push({ id: file.name + '|' + h.hoja, archivo: file.name, hoja: h.hoja, tipo: 'fantasy', partidos: [], clasif: h.clasif, incluir: true,
+                        temporada, competicion: PALMARES_TIPOS.fantasy, sistema: t?.sistema_fantasy || '' });
+        });
+        if (!hojas.length && !clasifs.length)
+          avisar(`${file.name}: no se ha encontrado ningún partido («Equipo 2 - 1 Equipo» bajo «JORNADA N») ni ninguna clasificación («puesto · equipo · puntos»).`, 'aviso');
       } catch (e) { avisar(`${file.name}: no se pudo leer (${e.message || e}).`, 'error'); }
     }
     const todos = [...bloques.filter(b => !nuevos.some(n => n.id === b.id)), ...nuevos];
     setBloques(todos);
     const alias = federacion?.alias_equipos || {};
     const m = { ...mapa };
-    todos.forEach(b => b.partidos.forEach(x => [x.local, x.visitante].forEach(nom => {
+    todos.forEach(b => [...b.partidos.flatMap(x => [x.local, x.visitante]), ...(b.clasif || []).map(x => x.equipo)].forEach(nom => {
       const k = normEquipoImport(nom);
       if (m[k] !== undefined) return;
       const a = alias[k];
       m[k] = a && (a.startsWith('n:') || participantes.some(p => p.id === a)) ? a : (emparejarEquipo(nom, candidatos) || '');
-    })));
+    }));
     setMapa(m);
   };
 
   const incluidos = bloques.filter(b => b.incluir);
-  const nombresExcel = [...new Map(incluidos.flatMap(b => b.partidos.flatMap(x => [x.local, x.visitante])).map(n => [normEquipoImport(n), n])).entries()]
+  const nombresExcel = [...new Map(incluidos.flatMap(b => [...b.partidos.flatMap(x => [x.local, x.visitante]), ...(b.clasif || []).map(x => x.equipo)])
+    .map(n => [normEquipoImport(n), n])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], 'es'));
   const sinEmparejar = nombresExcel.filter(([k]) => !mapa[k]).length;
-  const yaHay = b => existentes?.find(g => g.temporada === b.temporada.trim() && g.competicion === b.competicion.trim());
+  const yaHay = b => b.tipo !== 'fantasy' && existentes?.find(g => g.temporada === b.temporada.trim() && g.competicion === b.competicion.trim());
   const totalImportar = incluidos.reduce((n, b) => n + b.partidos.length, 0);
+  const clasifIncluidas = incluidos.filter(b => b.tipo === 'fantasy');
   const setBloque = (id, cambio) => setBloques(bs => bs.map(b => b.id === id ? { ...b, ...cambio } : b));
 
   const equipoDe = nombre => {
@@ -19004,17 +19094,87 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
     return { nombre: k ? k.slice(2) : nombre.trim(), id: null };
   };
 
+  // Qué hará cada hoja de clasificación con el palmarés: crear la temporada, crear la Liga Fantástica o completarla.
+  const planClasif = b => {
+    const t = (palmares?.temporadas || []).find(t => normPalmares(t.nombre) === normPalmares(b.temporada));
+    const comp = t && (palmares?.competiciones || []).find(c => c.temporada_id === t.id && c.tipo === 'fantasy');
+    const entradas = comp ? (palmares?.entradas || []).filter(e => e.competicion_id === comp.id) : [];
+    const filas = b.clasif.map(x => ({ ...x, eq: equipoDe(x.equipo) }));
+    const { pares, sobran } = emparejarClasifPalmares(filas, entradas);
+    const podio = [1, 2, 3].map(pu => {
+      const antes = entradas.filter(e => e.puesto === pu).map(e => e.equipo);
+      const ahora = filas.filter(f => f.puesto === pu).map(f => f.eq.nombre);
+      const distinto = antes.length > 0 && antes.some(a => !pares.some(x => x.e?.equipo === a && x.f.puesto === pu));
+      return { pu, antes, ahora, distinto };
+    });
+    return { t, comp, entradas, filas, pares, sobran, podio, conManual: entradas.some(e => e.puntos_manual != null) };
+  };
+
+  const importarClasif = async b => {
+    const pl = planClasif(b);
+    const nombreT = b.temporada.trim();
+    const sistema = (b.sistema || '').trim().slice(0, 40) || null;
+    const maxPts = Math.max(...pl.filas.map(f => f.puntos));
+    const records = pl.filas.filter(f => f.puntos === maxPts)
+      .map(f => ({ tipo: 'mas_puntos_temporada', valor: maxPts, participante_id: f.eq.id, equipo: f.eq.nombre.slice(0, 130), detalle: null }));
+    let tId = pl.t?.id;
+    if (!pl.t) {
+      const { error } = await sb.rpc('guardar_palmares_temporada', { p_federacion_id: fedId, p_datos: { temporada: nombreT, records,
+        competiciones: [{ tipo: 'fantasy', nombre: PALMARES_TIPOS.fantasy, orden: 1, participantes: pl.filas.length,
+          entradas: pl.filas.map(f => ({ puesto: f.puesto, participante_id: f.eq.id, equipo: f.eq.nombre.slice(0, 60), puntos_comp: f.puntos })) }] } });
+      if (error) throw new Error(`${nombreT}: ${errorPalmares(error)}`);
+      if (sistema) {
+        const { data } = await sb.from('palmares_temporadas').select('id').eq('federacion_id', fedId).eq('nombre', nombreT).single();
+        if (data) await sb.from('palmares_temporadas').update({ sistema_fantasy: sistema }).eq('id', data.id);
+      }
+      return;
+    }
+    let compId = pl.comp?.id;
+    if (!compId) {
+      const orden = Math.min(1, ...(palmares?.competiciones || []).filter(c => c.temporada_id === tId).map(c => c.orden)) - 1;
+      const { data, error } = await sb.from('palmares_competiciones').insert({ temporada_id: tId, federacion_id: fedId, tipo: 'fantasy',
+        nombre: PALMARES_TIPOS.fantasy, orden, participantes: pl.filas.length }).select('id').single();
+      if (error) throw new Error(`${nombreT}: ${errorPalmares(error)}`);
+      compId = data.id;
+    } else if ((pl.comp.participantes || 0) < pl.filas.length + pl.sobran.length) {
+      await sb.from('palmares_competiciones').update({ participantes: pl.filas.length + pl.sobran.length }).eq('id', compId);
+    }
+    const res = await Promise.all(pl.pares.filter(x => x.e).map(({ f, e }) =>
+      sb.from('palmares').update({ puesto: f.puesto, puntos_comp: f.puntos, ...(f.eq.id && !e.participante_id ? { participante_id: f.eq.id } : {}) }).eq('id', e.id)));
+    const fallo = res.find(x => x.error);
+    if (fallo) throw new Error(`${nombreT}: ${errorPalmares(fallo.error)}`);
+    const nuevas = pl.pares.filter(x => !x.e).map(({ f }) => ({ competicion_id: compId, federacion_id: fedId, puesto: f.puesto, participante_id: f.eq.id,
+      equipo: f.eq.nombre.slice(0, 60), puntos_comp: f.puntos, puntos_manual: pl.conManual ? 0 : null }));
+    if (nuevas.length) {
+      const { error } = await sb.from('palmares').insert(nuevas);
+      if (error) throw new Error(`${nombreT}: ${errorPalmares(error)}`);
+    }
+    await sb.from('palmares_records').delete().eq('temporada_id', tId).eq('tipo', 'mas_puntos_temporada');
+    const { error: eR } = await sb.from('palmares_records').insert(records.map(r => ({ ...r, temporada_id: tId, federacion_id: fedId })));
+    if (eR) throw new Error(`${nombreT}: ${errorPalmares(eR)}`);
+    if ((sistema || null) !== (pl.t.sistema_fantasy || null)) {
+      const { error } = await sb.from('palmares_temporadas').update({ sistema_fantasy: sistema }).eq('id', tId);
+      if (error) throw new Error(/sistema_fantasy/.test(error.message || '') ? 'Falta ejecutar supabase_palmares_sistema.sql en Supabase.' : `${nombreT}: ${errorPalmares(error)}`);
+    }
+  };
+
   const importar = async () => {
     if (incluidos.some(b => !b.temporada.trim() || !b.competicion.trim())) { avisar('Falta la temporada o la competición de alguna hoja.', 'aviso'); return; }
-    const claves = incluidos.map(b => b.temporada.trim() + '|' + b.competicion.trim());
+    const claves = incluidos.map(b => b.tipo + '|' + normPalmares(b.temporada) + '|' + b.competicion.trim());
     if (new Set(claves).size !== claves.length) { avisar('Dos hojas tienen la misma temporada y competición. Cambia una de ellas.', 'aviso'); return; }
     const reemplazos = incluidos.filter(yaHay);
-    const texto = `Se importarán ${totalImportar} partidos.`
+    const planes = clasifIncluidas.map(b => [b, planClasif(b)]);
+    const texto = (totalImportar ? `Se importarán ${totalImportar} partidos.` : '')
+      + planes.map(([b, pl]) => `\n\n⭐ Liga Fantástica ${b.temporada.trim()}: ` + (!pl.t ? `se creará la temporada con ${pl.filas.length} equipos.`
+          : !pl.comp ? `se añadirá a la temporada con ${pl.filas.length} equipos.`
+          : `se completará (${pl.pares.filter(x => x.e).length} equipos actualizados, ${pl.pares.filter(x => !x.e).length} nuevos).`)
+          + (pl.podio.some(x => x.distinto) ? ' ⚠️ El podio cambia respecto al palmarés.' : '')).join('')
       + (reemplazos.length ? `\n\nSe sustituirán los que ya había de: ${reemplazos.map(b => `${b.competicion.trim()} ${b.temporada.trim()} (${yaHay(b).n})`).join(', ')}.` : '')
       + (sinEmparejar ? `\n\n${sinEmparejar} nombre(s) sin emparejar se guardarán tal cual están en el Excel.` : '');
     if (!await confirmar({ titulo: 'Importar partidos', boton: 'Importar' }, texto)) return;
     setOcupado(true);
     try {
+      for (const b of clasifIncluidas) await importarClasif(b);
       for (const b of reemplazos) {
         const { error } = await sb.from('partidos_historicos').delete().eq('federacion_id', fedId).eq('temporada', b.temporada.trim()).eq('competicion', b.competicion.trim());
         if (error) throw error;
@@ -19025,7 +19185,7 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
                  local: L.nombre, visitante: V.nombre, local_id: L.id, visitante_id: V.id, goles_local: x.goles_local, goles_visitante: x.goles_visitante,
                  pen_local: x.pen_local, pen_visitante: x.pen_visitante, origen: 'importado' };
       }));
-      for (let i = 0; i < filas.length; i += 500) {
+      for (let i = 0; i < filas.length && filas.length; i += 500) {
         const { error } = await sb.from('partidos_historicos').insert(filas.slice(i, i + 500));
         if (error) throw error;
       }
@@ -19037,7 +19197,9 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
         if (!error && data) onFederacionUpdate(data);
       }
       limpiarCacheCaraACara();
-      avisar(`${filas.length} partidos importados`, 'ok');
+      if (clasifIncluidas.length) { limpiarCachePalmares(fedId); cargarPalmares(fedId, true).then(d => setPalmares(d?.error ? { temporadas: [], competiciones: [], entradas: [] } : d)); }
+      avisar([filas.length ? `${filas.length} partidos importados` : '', clasifIncluidas.length ? `${clasifIncluidas.length} clasificación(es) de Liga Fantástica guardadas en el palmarés` : '']
+        .filter(Boolean).join(' · '), 'ok');
       setBloques([]); setMapa({});
       cargarExistentes();
     } catch (e) {
@@ -19096,6 +19258,11 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
             Da igual en qué columnas estén y cuántos bloques haya por fila. «2 (4)» = 2 goles y 4 en la tanda de penaltis.
             La temporada se toma del nombre del archivo («… 24_25») y la competición del nombre de la hoja; se pueden cambiar antes de importar.
             Si ya hay partidos de esa temporada y competición, se sustituyen.
+            <br /><br />
+            <strong>Liga Fantástica (solo puntos):</strong> una hoja por temporada con el nombre de la temporada («199495», «94-95»…) y una fila
+            por equipo: <code>PUESTO · EQUIPO · PUNTOS</code> (el puesto es opcional). Se guarda en el palmarés: si la temporada ya tiene Liga Fantástica,
+            se completan los puestos y los puntos de sus equipos (sus puntos de palmarés no cambian) y se añaden los que falten. También se guarda
+            el récord «Más puntos fantasy en una temporada».
           </div>
         </details>
         <input type="file" accept=".xlsx,.xls" multiple disabled={ocupado || !!errorTabla}
@@ -19105,7 +19272,48 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
           <h3 style={{fontSize:'.9rem', margin:'.9rem 0 .4rem'}}>Hojas encontradas</h3>
           <datalist id="temporadas-palmares">{(palmares?.temporadas || []).map(t => <option key={t.id} value={t.nombre} />)}</datalist>
           <datalist id="competiciones-historicas">{sugerenciasComp.map(c => <option key={c} value={c} />)}</datalist>
+          <datalist id="sistemas-fantasy">{[...new Set((palmares?.temporadas || []).map(t => t.sistema_fantasy).filter(Boolean))].map(x => <option key={x} value={x} />)}</datalist>
           {bloques.map(b => {
+            if (b.tipo === 'fantasy') {
+              const pl = b.incluir && b.temporada.trim() ? planClasif(b) : null;
+              const top = b.clasif.slice(0, 3);
+              return (
+                <div key={b.id} style={{display:'flex', flexWrap:'wrap', gap:'.4rem .7rem', alignItems:'flex-end', padding:'.5rem 0', borderTop:'1px solid var(--gris)', opacity: b.incluir ? 1 : .55}}>
+                  <label style={{display:'flex', alignItems:'center', gap:'.35rem', fontSize:'.84rem', flex:'1 1 220px', minWidth:0}}>
+                    <input type="checkbox" checked={b.incluir} onChange={e => setBloque(b.id, { incluir: e.target.checked })} />
+                    <span style={{overflowWrap:'anywhere'}}><strong>{b.hoja}</strong> <span style={{color:'var(--texto2)', fontSize:'.76rem'}}>· {b.archivo} · ⭐ clasificación de {b.clasif.length} equipos</span></span>
+                  </label>
+                  <label style={{display:'flex', flexDirection:'column', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>
+                    Temporada
+                    <input list="temporadas-palmares" value={b.temporada} onChange={e => setBloque(b.id, { temporada: e.target.value })} style={{...inpPalmares, width:110}} />
+                  </label>
+                  <label style={{display:'flex', flexDirection:'column', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}>
+                    Competición
+                    <span style={{...inpPalmares, display:'inline-block', width:160, background:'transparent'}}>⭐ {PALMARES_TIPOS.fantasy}</span>
+                  </label>
+                  <label style={{display:'flex', flexDirection:'column', fontSize:'.74rem', color:'var(--texto2)', fontWeight:600}}
+                         title="Si esa temporada se puntuaba de otra forma, ponle un nombre: sus récords de puntos solo se comparan con temporadas del mismo sistema">
+                    Puntuación
+                    <input list="sistemas-fantasy" value={b.sistema} maxLength={40} placeholder="Actual" onChange={e => setBloque(b.id, { sistema: e.target.value })} style={{...inpPalmares, width:140}} />
+                  </label>
+                  <div style={{flexBasis:'100%', fontSize:'.76rem', color:'var(--texto2)'}}>
+                    {top.map((x, i) => <span key={i}>{i ? ' · ' : ''}{medallaPuesto(x.puesto, { tipo: 'fantasy' })} {equipoDe(x.equipo).nombre} {fmtNumPalmares(x.puntos)}</span>)}
+                  </div>
+                  {pl && <div style={{flexBasis:'100%', fontSize:'.76rem'}}>
+                    {!pl.t ? <span style={{color:'var(--texto2)'}}>La temporada {b.temporada.trim()} no está en el palmarés: se creará con su Liga Fantástica.</span>
+                      : !pl.comp ? <span style={{color:'var(--texto2)'}}>Se añadirá la Liga Fantástica a la temporada {pl.t.nombre} del palmarés.</span>
+                      : <span style={{color:'var(--texto2)'}}>
+                          Se completará la Liga Fantástica de {pl.t.nombre}: {pl.pares.filter(x => x.e).length} equipos del palmarés reciben su puesto y sus puntos
+                          {pl.pares.some(x => !x.e) ? `, ${pl.pares.filter(x => !x.e).length} se añaden${pl.conManual ? ' (con 0 puntos de palmarés)' : ''}` : ''}.
+                        </span>}
+                    {pl.sobran.length > 0 && <div style={{color:'#b9770e'}}>⚠️ {pl.sobran.length} equipo{pl.sobran.length === 1 ? '' : 's'} del palmarés no está{pl.sobran.length === 1 ? '' : 'n'} en el Excel y se queda{pl.sobran.length === 1 ? '' : 'n'} como está{pl.sobran.length === 1 ? '' : 'n'}: {pl.sobran.map(e => e.equipo).join(', ')}.</div>}
+                    {pl.podio.filter(x => x.distinto).map(x => (
+                      <div key={x.pu} style={{color:'#b9770e'}}>⚠️ {x.pu}.º en el palmarés: {x.antes.join(' y ')}; en el Excel: {x.ahora.join(' y ') || '—'}. Se guardará el del Excel.</div>
+                    ))}
+                  </div>}
+                </div>
+              );
+            }
             const ya = yaHay(b);
             const jornadas = new Set(b.partidos.map(x => x.ronda)).size;
             return (
@@ -19156,8 +19364,9 @@ function AdminPartidosHistoricos({ federacion, participantes, onFederacionUpdate
 
           <div style={{display:'flex', gap:'.6rem', justifyContent:'flex-end', marginTop:'.9rem', flexWrap:'wrap'}}>
             <button className="btn btn-sec btn-sm" disabled={ocupado} onClick={() => { setBloques([]); setMapa({}); }}>Descartar</button>
-            <button className="btn btn-pri btn-sm" disabled={ocupado || !totalImportar} onClick={importar}>
-              {ocupado ? 'Importando…' : `Importar ${totalImportar} partidos`}
+            <button className="btn btn-pri btn-sm" disabled={ocupado || (!totalImportar && !clasifIncluidas.length)} onClick={importar}>
+              {ocupado ? 'Importando…' : 'Importar ' + [totalImportar ? `${totalImportar} partidos` : '',
+                clasifIncluidas.length ? `${clasifIncluidas.length} clasificación${clasifIncluidas.length === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' y ')}
             </button>
           </div>
         </>}
@@ -22725,7 +22934,9 @@ function cargarPalmares(fedId, forzar = false) {
   const c = _palmaresCache[fedId];
   if (!forzar && c && Date.now() - c.t < PALMARES_CACHE_MS) return c.promesa;
   const promesa = Promise.all([
-    sb.from('palmares_temporadas').select('id, nombre, origen').eq('federacion_id', fedId),
+    sb.from('palmares_temporadas').select('id, nombre, origen, sistema_fantasy').eq('federacion_id', fedId)
+      .then(r => r.error && /sistema_fantasy/.test(r.error.message || '')    // sin supabase_palmares_sistema.sql
+        ? sb.from('palmares_temporadas').select('id, nombre, origen').eq('federacion_id', fedId) : r),
     sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id, menor').eq('federacion_id', fedId)
       .then(r => r.error && /menor/.test(r.error.message || '')          // sin supabase_palmares_menor.sql
         ? sb.from('palmares_competiciones').select('id, temporada_id, tipo, nombre, orden, participantes, puntos, principal_id').eq('federacion_id', fedId) : r)
@@ -23186,15 +23397,28 @@ function CompeticionPalmares({ comp, entradas, miParticipanteId, principal, onHi
   );
 }
 
+// Récords que dependen de cómo se puntuaba la Liga Fantástica: se comparan solo
+// entre temporadas con el mismo sistema (palmares_temporadas.sistema_fantasy).
+const RECORDS_FANTASY = new Set(['mejor_jornada', 'mas_puntos_temporada']);
 function RecordsPalmares({ records, temporadas }) {
   const nomT = id => temporadas.find(t => t.id === id)?.nombre || '';
-  return Object.entries(PALMARES_RECORDS).map(([tipo, def]) => {
-    const rs = records.filter(r => r.tipo === tipo).sort((a, b) => Number(b.valor) - Number(a.valor));
+  const sisT = id => temporadas.find(t => t.id === id)?.sistema_fantasy || '';
+  return Object.entries(PALMARES_RECORDS).flatMap(([tipo, def]) => {
+    const todos = records.filter(r => r.tipo === tipo);
+    const sistemas = RECORDS_FANTASY.has(tipo)
+      ? [...new Set(todos.map(r => sisT(r.temporada_id)))].sort((a, b) => a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, 'es'))
+      : [''];
+    return sistemas.map(sis => {
+    const rs = todos.filter(r => !RECORDS_FANTASY.has(tipo) || sisT(r.temporada_id) === sis).sort((a, b) => Number(b.valor) - Number(a.valor));
     if (!rs.length) return null;
     const max = Number(rs[0].valor);
     return (
-      <div key={tipo} style={{marginBottom:'.85rem'}}>
-        <div style={{fontWeight:700, fontSize:'.88rem', marginBottom:'.15rem'}}>{def.titulo}</div>
+      <div key={tipo + '|' + sis} style={{marginBottom:'.85rem'}}>
+        <div style={{fontWeight:700, fontSize:'.88rem', marginBottom:'.15rem'}}>
+          {def.titulo}
+          {sis && <span style={{fontWeight:400, fontSize:'.76rem', color:'var(--texto2)'}}> · ⭐ puntuación «{sis}»</span>}
+          {!sis && sistemas.length > 1 && <span style={{fontWeight:400, fontSize:'.76rem', color:'var(--texto2)'}}> · puntuación actual</span>}
+        </div>
         {rs.slice(0, 5).map(r => (
           <div key={r.id} style={{display:'flex', gap:'.5rem', alignItems:'baseline', fontSize:'.84rem', padding:'.2rem 0',
                                   borderTop:'1px solid var(--gris)', fontWeight: Number(r.valor) === max ? 700 : 400}}>
@@ -23211,6 +23435,7 @@ function RecordsPalmares({ records, temporadas }) {
         ))}
       </div>
     );
+    });
   });
 }
 
@@ -23561,6 +23786,7 @@ function PalmaresVista({ federacion, participantes, miParticipanteId, vistaRuta,
               Temporada {t.nombre}
               <span style={{fontSize:'.75rem', fontWeight:400, color:'var(--texto2)'}}>
                 {' '}· {comps.length} {comps.length === 1 ? 'competición' : 'competiciones'}{t.origen === 'manual' ? ' · añadida a mano' : ''}
+                {t.sistema_fantasy ? <span title="La Liga Fantástica se puntuaba de otra forma: sus puntos no se comparan con los de otras temporadas"> · ⭐ puntuación «{t.sistema_fantasy}»</span> : null}
               </span>
             </CabeceraPlegable>
             {abierta && (

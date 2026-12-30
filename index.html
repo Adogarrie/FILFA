@@ -1843,6 +1843,9 @@ function CierrePujasAuto({ federacion, onCierre }) {
 
 // ── MERCADO ────────────────────────────────────────────────────
 function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaje, federacion, miParticipanteId, onBadgeChange, ofertasBadge, refreshKey = 0 }) {
+  // Catálogo completo (también inactivos y bajas): una portería fichada sigue bloqueada aunque su portero
+  // ya no esté activo (cambio de club, actualización de valores…).
+  const [todosJugMap, setTodosJugMap]       = useState(() => new Map());
   const [jugadores, setJugadores]           = useState(null);
   const [todasPlantillas, setTodasPlantillas] = useState([]);
   const [misPujas, setMisPujas]             = useState({}); // jugador_id → {id, cantidad}
@@ -1892,7 +1895,7 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     // `lesionado` sale de las plantillas (es por liga), no de la columna de
     // jugadores, así que no se pide en el catálogo: es la consulta más pesada.
     const [{ data: jugs }, { data: plants }, { data: allPujas }, { data: pends }, { data: presupData }, { data: ofertasData }] = await Promise.all([
-      cargarCatalogoJugadores().then(r => ({ data: r.data && jugadoresDelMercado(r.data) })),
+      cargarCatalogoJugadores().then(r => { setTodosJugMap(new Map((r.data || []).map(j => [j.id, j]))); return { data: r.data && jugadoresDelMercado(r.data) }; }),
       partIds.length
         ? sb.from('plantillas').select('participante_id, jugador_id, precio_compra, lesionado').in('participante_id', partIds)
         : Promise.resolve({ data: [] }),
@@ -2009,13 +2012,13 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
     const miDiv = participantes.find(p => p.id === participanteId)?.division_id;
     const s = new Set();
     for (const p of [...todasPlantillas, ...todasPendientes]) {
-      const jug = jugadoresMap.get(p.jugador_id);
+      const jug = todosJugMap.get(p.jugador_id) || jugadoresMap.get(p.jugador_id);
       if (jug?.posicion !== 'POR') continue;
       const fantasia = participantes.find(x => x.id === p.participante_id);
       if (fantasia?.division_id === miDiv) s.add(jug.equipo);
     }
     return s;
-  }, [todasPlantillas, todasPendientes, participanteId, participantes, jugadoresMap]);
+  }, [todasPlantillas, todasPendientes, participanteId, participantes, jugadoresMap, todosJugMap]);
 
   const equiposLista = useMemo(() => {
     if (!jugadores) return [];
@@ -2092,6 +2095,18 @@ function Mercado({ participanteId, participantes, isAdmin, isModerador, onFichaj
         if (todosRows.some(r => divPartIds.has(r.participante_id))) {
           avisar('Este portero ya ha sido fichado por otro equipo de tu división.');
           setModalPuja(null); cargar(); return;
+        }
+        // La portería es del club: no se puede fichar si otro equipo de la división tiene a OTRO portero de ese club.
+        const idsClub = [...todosJugMap.values()].filter(j => j.posicion === 'POR' && j.equipo === modalPuja.equipo && j.id !== modalPuja.id).map(j => j.id);
+        if (idsClub.length && divPartIds.size) {
+          const [{ data: pl2 }, { data: pe2 }] = await Promise.all([
+            sb.from('plantillas').select('participante_id').in('jugador_id', idsClub).in('participante_id', [...divPartIds]),
+            sb.from('fichajes_pendientes').select('participante_id').in('jugador_id', idsClub).in('participante_id', [...divPartIds]),
+          ]);
+          if ((pl2 || []).length || (pe2 || []).length) {
+            avisar(`La portería del ${modalPuja.equipo} ya la tiene otro equipo de tu división.`);
+            setModalPuja(null); cargar(); return;
+          }
         }
       }
       const totalCount = todosRows.length;

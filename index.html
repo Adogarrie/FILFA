@@ -5553,18 +5553,31 @@ function AdminPlataforma({ actorNombre }) {
     campo.forEach(j => { const lf = lfDe(j.id); if (lf) (usadoPor[lf] = usadoPor[lf] || []).push(j.nombre); });
     const dobles = Object.entries(usadoPor).filter(([, v]) => v.length > 1);
     if (dobles.length) { setError('Un jugador de LaLiga Fantasy no puede ir con dos de la app: ' + dobles.map(([lf, v]) => `${catPorId[lf]?.n} (${v.join(', ')})`).join('; ')); return; }
-    setGuardando(true); setError('');
     const ids = lista.map(j => j.id);
-    const { error: e1 } = await sb.from('jugadores_laliga').delete().in('jugador_id', ids);
     const nuevos = lista.filter(j => lfDe(j.id)).map(j => ({ jugador_id: j.id, lf_id: lfDe(j.id), lf_nombre: catPorId[lfDe(j.id)]?.n || null, updated_at: new Date().toISOString() }));
+    // Un jugador de LaLiga Fantasy solo puede ir con uno de la app (lf_id único). Si ya lo tiene otro que no se está
+    // guardando (dado de baja, inactivo, duplicado de un cambio de club, de otro equipo con cambios sin guardar…),
+    // se le quita el vínculo, avisando antes.
+    const lfNuevos = new Set(nuevos.map(n => n.lf_id));
+    const ocupados = vinc.jugadores.filter(v => lfNuevos.has(v.lf_id) && !ids.includes(v.jugador_id));
+    if (ocupados.length) {
+      const nombreApp = id => { const j = datos.todos.find(x => x.id === id); return j ? `${j.nombre} (${j.equipo}${j.baja ? ', de baja' : ''})` : 'un jugador inactivo o que ya no está en la app'; };
+      const nuevoDe = lf => lista.find(j => lfDe(j.id) === lf);
+      const texto = 'Estos jugadores de LaLiga Fantasy ya están vinculados a otro jugador de la app. Se les quitará ese vínculo y pasarán al nuevo:\n\n'
+        + ocupados.map(v => `• ${catPorId[v.lf_id]?.n || v.lf_nombre || v.lf_id}: ${nombreApp(v.jugador_id)} → ${nuevoDe(v.lf_id)?.nombre}`).join('\n');
+      if (!await confirmar({ titulo: 'Vínculos ya usados', boton: 'Cambiar vínculos' }, texto)) return;
+    }
+    setGuardando(true); setError('');
+    const quitar = [...ids, ...ocupados.map(v => v.jugador_id)];
+    const { error: e1 } = await sb.from('jugadores_laliga').delete().in('jugador_id', quitar);
     let e2 = null;
     for (let i = 0; !e1 && !e2 && i < nuevos.length; i += 500) ({ error: e2 } = await sb.from('jugadores_laliga').insert(nuevos.slice(i, i + 500)));
     setGuardando(false);
-    if (e1 || e2) { setError('Error al guardar los vínculos: ' + (e1 || e2).message + ' (recarga para ver el estado real)'); return; }
-    const jugadores = [...vinc.jugadores.filter(v => !ids.includes(v.jugador_id)), ...nuevos];
+    if (e1 || e2) { setError('Error al guardar los vínculos: ' + (e1 || e2).message + ' (recarga para ver el estado real)'); cargar(); return; }
+    const jugadores = [...vinc.jugadores.filter(v => !quitar.includes(v.jugador_id)), ...nuevos];
     setDatos(d => ({ ...d, vinc: { ...d.vinc, jugadores } }));
     setVincB(b => { const n = { ...b }; ids.forEach(id => delete n[id]); return n; });
-    flash(`✅ ${lista.length} jugador(es) guardado(s)`);
+    flash(`✅ ${lista.length} jugador(es) guardado(s)${ocupados.length ? ` · ${ocupados.length} vínculo(s) cambiado(s) de jugador` : ''}`);
   };
 
   const equiposConJug = equiposApp.filter(eq => teamGuardado[eq]);

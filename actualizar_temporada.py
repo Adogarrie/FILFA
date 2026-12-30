@@ -25,6 +25,7 @@ import sys, io, os, json, argparse
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 from dotenv import load_dotenv
+from valores_tm import valor_a_euros
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
@@ -81,17 +82,18 @@ def main():
     # Preparar registros
     registros = []
     sin_pos    = []
+    sin_valor  = []
     for j in cache:
         pos_raw = j.get("posicion", "")
         pos = mapear_posicion(pos_raw)
         if not pos:
             sin_pos.append(f"  {j.get('nombre','?')} ({pos_raw})")
             continue
-        try:
-            valor_raw = str(j.get("valor", "0")).replace(" EUR", "").replace(".", "").replace(",", ".").strip()
-            valor = float(valor_raw) if valor_raw else 0.0
-        except ValueError:
-            valor = 0.0
+        # Sin valor reconocible ('N/D', formato nuevo de Transfermarkt…): no se toca el que tenga
+        # en la BD (antes se guardaba 0).
+        valor = valor_a_euros(j.get("valor"))
+        if valor is None:
+            sin_valor.append(f"  {j.get('nombre','?')} ({j.get('valor')!r})")
         nacionalidad = j.get("nacionalidad")
         if nacionalidad in (None, "", "N/D"):
             nacionalidad = None
@@ -102,7 +104,7 @@ def main():
             "nombre":           j["nombre"],
             "equipo":           j["equipo"],
             "posicion":         pos,
-            "valor_mercado":    valor,
+            **({"valor_mercado": float(valor)} if valor is not None else {}),
             "url_tm":           j.get("url"),
             "nacionalidad":     nacionalidad,
             "fecha_nacimiento": fecha_nacimiento,
@@ -117,12 +119,24 @@ def main():
             print(f"  … y {len(sin_pos)-10} más")
         print()
 
+    if sin_valor:
+        print(f"Jugadores sin valor reconocible ({len(sin_valor)}) — se conserva el que tengan en la BD:")
+        for s in sin_valor[:10]:
+            print(s)
+        if len(sin_valor) > 10:
+            print(f"  … y {len(sin_valor)-10} más")
+        print()
+        # Si fallan muchos, casi seguro que Transfermarkt ha cambiado el formato: mejor no seguir.
+        if len(sin_valor) > 0.2 * max(1, len(registros)):
+            raise SystemExit("Más del 20 % de los jugadores no tienen un valor reconocible: revisa el formato de "
+                             "'valor' en jugadores_cache.json y valores_tm.py antes de cargar nada.")
+
     print(f"Jugadores válidos a cargar: {len(registros)}")
 
     if args.prueba:
         print("\nMuestra (primeros 5):")
         for r in registros[:5]:
-            print(f"  {r['nombre']:<30} {r['equipo']:<25} {r['posicion']}  {(r['nacionalidad'] or 'N/D'):<15} {(r['fecha_nacimiento'] or 'N/D'):<12} {r['valor_mercado']:,.0f}€")
+            print(f"  {r['nombre']:<30} {r['equipo']:<25} {r['posicion']}  {(r['nacionalidad'] or 'N/D'):<15} {(r['fecha_nacimiento'] or 'N/D'):<12} {r.get('valor_mercado', 0):,.0f}€")
         print("\n[PRUEBA] No se ha guardado nada.")
         return
 
@@ -137,13 +151,17 @@ def main():
     print(f"Paso 2: Cargando {len(registros)} jugadores nuevos…")
     batch = 200
     cargados = 0
-    for i in range(0, len(registros), batch):
-        sb.table("jugadores").upsert(
-            registros[i:i+batch],
-            on_conflict="nombre,equipo"
-        ).execute()
-        cargados += len(registros[i:i+batch])
-        print(f"  {cargados}/{len(registros)}…")
+    # Los que no traen valor van aparte: en una misma petición todos deben tener las mismas columnas.
+    con_valor = [r for r in registros if "valor_mercado" in r]
+    sin_val   = [r for r in registros if "valor_mercado" not in r]
+    for grupo in (con_valor, sin_val):
+        for i in range(0, len(grupo), batch):
+            sb.table("jugadores").upsert(
+                grupo[i:i+batch],
+                on_conflict="nombre,equipo"
+            ).execute()
+            cargados += len(grupo[i:i+batch])
+            print(f"  {cargados}/{len(registros)}…")
 
     # 3. Borrar jugadores que ya no están en la liga
     print("\nPaso 3: Eliminando jugadores que ya no están en la liga…")

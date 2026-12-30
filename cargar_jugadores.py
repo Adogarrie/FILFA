@@ -26,12 +26,9 @@ POSICIONES_VALIDAS = {"POR", "DEF", "MED", "DEL"}
 
 
 def valor_a_numero(texto: str) -> float:
-    """Convierte '12.000.000 EUR' o '800.000 EUR' a float."""
-    texto = texto.replace(" EUR", "").replace(".", "").replace(",", ".").strip()
-    try:
-        return float(texto)
-    except ValueError:
-        return 0.0
+    """Convierte '12.000.000 EUR', '45,00M€', '800 mil €'… a euros (0 si no hay valor)."""
+    from valores_tm import valor_a_euros
+    return float(valor_a_euros(texto) or 0)
 
 
 def cargar_cache(ruta: str) -> list[dict]:

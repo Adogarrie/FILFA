@@ -232,10 +232,14 @@ Lunes/Martes tras la jornada
   └─> Admin → Pts Jugadores en la app: puntos de cada jugador
         └─> La app recalcula la clasificación de cada equipo automáticamente
 
-Ventana de mercado (enero/verano)
+Ventana de mercado / actualizar valores (a mitad de temporada)
   └─> python transfermarkt_scraper.py
-        └─> python cargar_jugadores.py / actualizar_temporada.py
-              └─> Valores de mercado actualizados en la BD
+        └─> python actualizar_valores.py --prueba   (informe)
+              └─> python actualizar_valores.py      (guarda: empareja por URL de Transfermarkt)
+
+Inicio de temporada (tras reiniciar la temporada en la app)
+  └─> python transfermarkt_scraper.py
+        └─> python actualizar_temporada.py
 ```
 
 ---

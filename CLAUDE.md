@@ -23,8 +23,12 @@ clasificación (individual y H2H) y puntuaciones manuales por jornada. Multi-lig
 - **Scripts Python** (fuera del runtime de la app, se ejecutan manualmente):
   - `transfermarkt_scraper.py` — scrapea jugadores/valores de Transfermarkt.
   - `cargar_jugadores.py` — sube el resultado del scraper a Supabase.
-  - `actualizar_temporada.py` — refresca jugadores activos en cada ventana de mercado
-    (lee `jugadores_cache.json`, usa `SUPABASE_SERVICE_KEY`).
+  - `actualizar_temporada.py` — inicio de temporada: desactiva todos, carga los del caché
+    (empareja por nombre+club) y borra los inactivos. No usar a mitad de temporada.
+  - `actualizar_valores.py` — mitad de temporada: valores, nombres y clubes emparejando por
+    URL de Transfermarkt; no desactiva, no borra, no pone valores a 0 (`--prueba` = informe).
+  - `valores_tm.py` — lectura de los valores de Transfermarkt («45,00M€», «500 mil €»…).
+  Todos leen `jugadores_cache.json` y usan `SUPABASE_SERVICE_KEY`.
   - Dependencias en `requirements.txt`; configuración en `.env` (ver `.env.example`).
 - **PWA**: `manifest.json`, `sw.js`, `icons/`.
 

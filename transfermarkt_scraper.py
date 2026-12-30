@@ -139,7 +139,7 @@ def scrape_equipo(slug: str, tm_id: int, nombre: str) -> list[dict]:
         valor_raw = ""
         for td in reversed(celdas):
             texto = td.get_text(strip=True)
-            if "mill" in texto or "Mil" in texto or "€" in texto:
+            if "mill" in texto.lower() or "mil" in texto.lower() or "€" in texto:
                 valor_raw = texto
                 break
         valor = normalizar_valor(valor_raw) if valor_raw else "N/D"
@@ -184,17 +184,9 @@ def scrape_equipo(slug: str, tm_id: int, nombre: str) -> list[dict]:
 
 
 def normalizar_valor(texto: str) -> str:
-    """Convierte '15,00 mill. EUR' o '500 mil EUR' a '15.000.000 EUR'."""
-    texto = texto.replace("\xa0", "").replace(" ", "").strip()
-    mill = re.search(r"([\d,]+)mill", texto, re.IGNORECASE)
-    mil  = re.search(r"([\d,]+)[Mm]il[^l]", texto)
-    if mill:
-        num = float(mill.group(1).replace(",", "."))
-        return f"{int(num * 1_000_000):,} EUR".replace(",", ".")
-    if mil:
-        num = float(mil.group(1).replace(",", "."))
-        return f"{int(num * 1_000):,} EUR".replace(",", ".")
-    return texto
+    """Convierte '15,00 mill. €', '15,00M€', '500 mil €'… a '15.000.000 EUR' ('N/D' si no hay valor)."""
+    from valores_tm import valor_a_euros, euros_a_texto
+    return euros_a_texto(valor_a_euros(texto))
 
 
 # ── Google Sheets ──────────────────────────────────────────────
